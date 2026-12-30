@@ -201,7 +201,7 @@ float sunlit(vec3 p, vec3 N) {
 
 vec3 lin(vec3 c) { return c * c; }
 
-#if defined(RUSTY) && !defined(LOW)
+#if defined(RUSTY) && !defined(LOW) || defined(FALLS)
 float blot(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     f *= f * (3.0 - 2.0 * f);
@@ -254,6 +254,18 @@ void main() {
     // (the joints stay dark although two pictures meet)
     t *= mix(1.0, dot(t, vec3(0.333)) / MEAN, 0.6);
     vec4 n = mix(texture2D(Nrm, uv * SCALE + s1), texture2D(Nrm, uv * SCALE + s2), over);
+#elif defined(CRAGGY)
+    // rock of any shape: seen along the three axes
+    vec3 face = abs(N) * abs(N);
+    face *= face;
+    face /= face.x + face.y + face.z;
+    vec2 sx = vec2(wpos.z + wpos.y * 0.18, wpos.z * 0.18 - wpos.y) * SCALE;
+    vec2 sy = wpos.xz * SCALE;
+    vec2 sz = vec2(wpos.x + wpos.y * 0.18, wpos.x * 0.18 - wpos.y) * SCALE;
+    vec4 n = texture2D(Nrm, sx) * face.x + texture2D(Nrm, sy) * face.y + texture2D(Nrm, sz) * face.z;
+    vec3 t = texture2D(Texture, sx).rgb * face.x + texture2D(Texture, sy).rgb * face.y + texture2D(Texture, sz).rgb * face.z;
+    // (the scan is of red rock)
+    t = mix(vec3(dot(t, vec3(0.35, 0.45, 0.20))), t, 0.22);
 #else
     vec4 n = texture2D(Nrm, AT * SCALE);
     vec3 t = texture2D(Texture, AT * SCALE).rgb;
@@ -339,6 +351,20 @@ void main() {
     c = mix(c, vec3(0.255, 0.215, 0.165) * (0.7 + 0.5 * n.b), clamp(dust * DUST, 0.0, 0.85));
     rough = mix(rough, 0.95, clamp(dust, 0.0, 1.0));
 #endif
+#endif
+
+#ifdef FALLS
+    // water on its way down (r: how steep, g: across): threads and veils that
+    // run, dark and clear where it is level
+    float fast = Cfg.y * (1.6 + 5.5 * color.r);
+    float veil = blot(vec2(uv.x * 0.9, (uv.y - fast) * 0.16)) * 0.5 + blot(vec2(uv.x * 2.6 + 7.0, (uv.y - fast * 1.2) * 0.42)) * 0.5;
+    float thread = blot(vec2(uv.x * 9.0, (uv.y - fast * 1.35) * 0.9));
+    float side = 1.0 - abs(color.g * 2.0 - 1.0);
+    if (side + (veil - 0.5) * 0.7 + (blot(vec2(uv.x * 3.0, uv.y * 0.7)) - 0.5) * 0.5 + (blot(vec2(uv.x * 11.0, uv.y * 2.1)) - 0.5) * 0.45 < 0.24) discard;
+    float white = smoothstep(0.30, 0.62, veil * 0.55 + thread * 0.35 + color.r * 0.42 - 0.12) * smoothstep(0.10, 0.55, color.r + 0.18 * veil);
+    c = mix(vec3(0.018, 0.026, 0.026), vec3(0.36, 0.40, 0.42) * (0.55 + 0.75 * thread), white);
+    rough = mix(0.12, 0.6, white);
+    bend *= 0.4;
 #endif
 
 #if defined(SNOWS) && defined(PURE) && defined(SOLID)

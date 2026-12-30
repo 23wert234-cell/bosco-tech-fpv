@@ -579,7 +579,7 @@ fn world_kind(world: &str) -> WorldKind {
             WorldKind::Industrial
         }
         places::CAMPUS | places::PARIS | places::SANTA_MONICA => WorldKind::City,
-        places::ALPINE | places::FROST | minigames::arena::HEATH | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
+        places::ALPINE | places::FROST | minigames::arena::HEATH | places::FJORD | places::LANDWASSER => WorldKind::Alpine,
         minigames::arena::DUNES | places::PETRA | places::WADI => WorldKind::Desert,
         places::ARENA | minigames::arena::BOWL => WorldKind::Stadium,
         _ => WorldKind::Rural,
@@ -869,7 +869,7 @@ fn palette_for(world: &str) -> Palette {
         // limestone ground, bright quarry faces
         minigames::arena::YARD => ([0.62, 0.66, 0.70], [0.86, 0.84, 0.78], [0.80, 0.79, 0.74]),
         // cold sea air, wet dark rock, deep green grass
-        minigames::arena::HEATH | "Fjordland" => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
+        minigames::arena::HEATH | places::FJORD => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
         minigames::arena::BOWL => ([0.34, 0.56, 0.82], [0.54, 0.68, 0.42], [0.66, 0.68, 0.70]),
         voxel::WORLD => ([0.30, 0.56, 0.95], [0.40, 0.62, 0.28], [0.52, 0.52, 0.54]),
         // dusty quarry floor
@@ -1229,7 +1229,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
 const FREE_WORLDS: [&str; 22] = [
-    "Fjordland",
+    places::FJORD,
     voxel::WORLD,
     places::LANDWASSER,
     places::ETRETAT,
@@ -1645,18 +1645,6 @@ fn lod_coarse(i: usize, j: usize, out: impl Fn(usize, usize) -> bool) -> bool {
         && out(i + 1, j + 1)
 }
 
-/// Fjordland's island dome (metres added to the height field): it lifts
-/// the course above the sea slab. Gates are lifted by the same amount
-/// (#229 seed 4: they were built at the flat-world height and sat up to
-/// 40 m under the island, so the course was unflyable).
-fn island_dome(world: &str, x: f32, z: f32) -> f32 {
-    if world != "Fjordland" || minigames::arena::active() {
-        return 0.0;
-    }
-    let d2 = x * x + (z - Terrain::ZC) * (z - Terrain::ZC);
-    46.0 * (-d2 / (2.0 * 320.0 * 320.0)).exp()
-}
-
 /// Compute world terrain bounds enclosing the UE5 `RealMap` heightmap,
 /// player spawn, nearby boxes/trees, and standard course corridor, enforcing a
 /// minimum 2400x2400 m continuous floor so small 300-750 m chunks never drop
@@ -1743,7 +1731,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                         * (5.5 * (vnoise2(x * 0.008, z * 0.008, pal.seed) - 0.5)
                             + 2.2 * (vnoise2(x * 0.022, z * 0.022, pal.seed + 5.1) - 0.5));
                     let rim_h = match pal.world.as_str() {
-                        "Fjordland" | minigames::arena::HEATH | minigames::arena::DUNES => 12.0,
+                        minigames::arena::HEATH | minigames::arena::DUNES => 12.0,
                         minigames::arena::BOWL => 18.0,
                         _ => 42.0,
                     };
@@ -1790,7 +1778,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             // same 96 m cliff step; cities get a low haze rim, deserts smooth
             // dunes, alpine/fjord worlds tall spires, stadium a smooth bowl
             let (wb, wv, pb, sp) = match pal.world.as_str() {
-                minigames::arena::HEATH | "Fjordland" => (150.0, 60.0, 40.0, 0.9),
+                minigames::arena::HEATH | places::FJORD => (150.0, 60.0, 40.0, 0.9),
                 minigames::arena::BOWL => (120.0, 8.0, 24.0, 0.08),
                 minigames::arena::DUNES => (42.0, 12.0, 46.0, 0.12),
                 minigames::arena::YARD => (110.0, 30.0, 70.0, 0.9),
@@ -1805,17 +1793,6 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                     * (pb + 40.0 * (x * 0.004 + 1.3 + pal.seed).sin() * (z * 0.0037 - 0.7 + pal.seed * 0.8).cos());
             let y = 0.08 + (und + pit) + wall + plateau;
             h[j * (N + 1) + i] = minigames::arena::level(x, z, y);
-        }
-    }
-    // Fjordland: raise an island dome so the sea slab (-9.9 m) surrounds
-    // the island instead of flooding the spawn; the pad stays above water.
-    if pal.world == "Fjordland" {
-        for j in 0..=N {
-            for i in 0..=N {
-                let x = ox + cell_x * i as f32;
-                let z = oz + cell_z * j as f32;
-                h[j * (N + 1) + i] += island_dome(&pal.world, x, z);
-            }
         }
     }
     // Freestyle spawn pad: flatten a disc around the launch point so the
@@ -6846,7 +6823,7 @@ fn splash_burst(at: Vec3, speed: f32, seed: u32) -> Vec<Droplet> {
 /// Active in forested and golden-hour worlds by day with the sun below
 /// ~45 degrees, and only while looking roughly toward the sun.
 fn shaft_strength(world: &str, night: bool, sun: Vec3, cam_fwd: Vec3) -> f32 {
-    if !matches!(world, minigames::arena::HEATH | "Fjordland") || night || sun.y >= 0.7 {
+    if !matches!(world, minigames::arena::HEATH | places::FJORD) || night || sun.y >= 0.7 {
         return 0.0;
     }
     let d = cam_fwd.normalize_or_zero().dot(sun);
@@ -6910,7 +6887,7 @@ fn build_shafts(obstacles: &[Obstacle], pal: &Palette, cam: Vec3, fwd: Vec3, sun
 /// rainy worlds (issue #84): the weather hook (#35) picks per world; rain
 /// falls in the Paris streets and over the Fjordland sea cliffs
 fn rain_world(world: &str) -> bool {
-    matches!(world, places::PARIS | minigames::arena::HEATH | "Fjordland")
+    matches!(world, places::PARIS | minigames::arena::HEATH | places::FJORD)
 }
 
 /// ground tint multiplier while the weather is wet: ~20 % darker
@@ -9413,46 +9390,6 @@ fn alizol_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32
     }
 }
 
-/// Course-side dressing and signature landmarks for the 8 original /
-/// freestyle worlds so all 22 maps have rich, recognisable trackside
-/// detail outside the obstacle keep-clear band.
-fn original_world_dressing(
-    world: &str,
-    out: &mut Vec<Landmark>,
-    put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color),
-    corridor: f32,
-) {
-    let off = corridor * 0.5 + 10.0;
-    let c = |r, g, b| Color::new(r, g, b, 1.0);
-    match world {
-        "Fjordland" => {
-            // Nordic lighthouse + timber dock & boathouse + weathered sea stacks + moored boat hull
-            put(out, -86.0, -520.0, 0.0, 4.5, 22.0, 4.5, c(0.90, 0.90, 0.88));
-            put(out, -86.0, -520.0, 22.0, 5.0, 2.6, 5.0, c(0.76, 0.18, 0.16));
-            // Timber fjord dock + red Norwegian boathouse (rorbu)
-            put(out, 78.0, -470.0, -0.4, 18.0, 1.2, 6.0, c(0.42, 0.31, 0.20));
-            put(out, 86.0, -470.0, 0.8, 8.0, 4.6, 8.0, c(0.68, 0.18, 0.15));
-            put(out, 86.0, -470.0, 5.4, 8.6, 1.4, 8.6, c(0.24, 0.26, 0.30));
-            // Coastal boat hull & basalt sea stacks
-            put(out, 66.0, -476.0, -0.6, 9.0, 1.6, 3.2, c(0.86, 0.86, 0.84));
-            put(out, 66.0, -476.0, 1.0, 2.6, 1.4, 2.2, c(0.22, 0.36, 0.56));
-            put(out, -96.0, -340.0, -4.0, 12.0, 28.0, 11.0, c(0.32, 0.34, 0.38));
-            put(out, 104.0, -640.0, -4.0, 15.0, 34.0, 14.0, c(0.30, 0.32, 0.36));
-            for i in 0..18 {
-                let z = -120.0 - i as f32 * 85.0;
-                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-                let dx = sd * off;
-                if i % 2 == 0 {
-                    put(out, dx, z, 0.0, 2.4, 1.6, 2.4, c(0.38, 0.40, 0.42));
-                } else {
-                    put(out, dx, z, 0.0, 0.5, 1.4, 0.5, c(0.45, 0.34, 0.24));
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
 /// Round the drift yard (issue #217): a rotary kiln on piers running
 /// down from a preheater tower of stacked cyclones, a clinker dome, a
 /// covered conveyor bridge, terraced limestone benches, and course-side
@@ -9709,46 +9646,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
     // real-location signatures for the freestyle side of the split: each
     // freestyle world gets one recognisable landmark on top of its family
     match pal.world.as_str() {
-        "Fjordland" => {
-            // sea all around: one huge water slab under the island; the deep
-            // pits flood into fjord inlets. Boats + red boathouse shore-side.
-            out.push((
-                Vec3::new(0.0, -9.9, -430.0),
-                Vec3::new(19000.0, 0.4, 19000.0),
-                Color::new(0.10, 0.28, 0.38, 1.0),
-            ));
-            put(&mut out, 64.0, -470.0, 0.0, 4.0, 2.5, 10.0, Color::new(0.72, 0.16, 0.14, 1.0));
-            put(&mut out, 58.0, -430.0, 0.0, 2.5, 1.6, 7.0, Color::new(0.92, 0.92, 0.90, 1.0));
-            put(&mut out, 70.0, -400.0, 0.0, 2.5, 1.6, 7.0, Color::new(0.92, 0.92, 0.90, 1.0));
-            put(&mut out, 58.0, -430.0, 1.6, 0.4, 6.0, 0.4, Color::new(0.55, 0.42, 0.30, 1.0));
-            // fjord village: painted houses with turf roofs + a plank jetty
-            let turf = Color::new(0.30, 0.42, 0.24, 1.0);
-            let paint = [
-                Color::new(0.72, 0.16, 0.14, 1.0),
-                Color::new(0.85, 0.82, 0.78, 1.0),
-                Color::new(0.30, 0.35, 0.50, 1.0),
-            ];
-            for i in 0..5 {
-                let hz = -455.0 + i as f32 * 26.0;
-                let hc = 4.0 + (i as f32 * 2.0) % 3.0;
-                put(&mut out, 84.0 + (i as f32 * 5.0) % 12.0, hz, 0.0, 5.0, hc, 6.0, paint[i % 3]);
-                put(
-                    &mut out,
-                    84.0 + (i as f32 * 5.0) % 12.0,
-                    hz,
-                    hc,
-                    5.4,
-                    1.0,
-                    6.4,
-                    turf,
-                );
-            }
-            let plank = Color::new(0.45, 0.34, 0.24, 1.0);
-            put(&mut out, 74.0, -470.0, -0.4, 2.0, 0.3, 16.0, plank);
-            for k in 0..4 {
-                put(&mut out, 74.0, -462.0 - k as f32 * 5.0, -2.0, 0.4, 2.0, 0.4, plank);
-            }
-        }
         // ---- real-content kits: SM_ names taken from each world's own
         // persistent umap name table (tools/rar-extract/mapinventory.mjs),
         // placed off the race line with the same ground-sink helper ----
@@ -9781,7 +9678,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
         }
         _ => {}
     }
-    original_world_dressing(&pal.world, &mut out, &put, prof.corridor);
     out
 }
 
@@ -9806,7 +9702,6 @@ struct StructTheme {
 fn struct_theme(world: &str) -> StructTheme {
     let c = |r, g, b| Color::new(r, g, b, 1.0);
     match world {
-        "Fjordland" => StructTheme { a: c(0.35, 0.38, 0.42), b: c(0.45, 0.20, 0.16), acc: c(0.70, 0.16, 0.14) },
         _ => StructTheme { a: c(0.45, 0.42, 0.38), b: c(0.55, 0.50, 0.44), acc: c(0.10, 0.75, 0.70) },
     }
 }
@@ -10165,7 +10060,7 @@ fn build_outer_world_lods(
         if x >= core_x0 && x <= core_x1 && z >= core_z0 && z <= core_z1 {
             return true;
         }
-        if matches!(pal.world.as_str(), minigames::arena::HEATH | "Fjordland") && y < -8.0 {
+        if matches!(pal.world.as_str(), minigames::arena::HEATH | places::FJORD) && y < -8.0 {
             return true;
         }
         water.iter().any(|w| (x - w.x).abs() <= w.hx + 8.0 && (z - w.z).abs() <= w.hz + 8.0)
@@ -16059,9 +15954,6 @@ async fn main() {
                 if !custom_run {
                     challenge_t = 0.0;
                 }
-                for g in gates.iter_mut() {
-                    g.c.y += island_dome(&cur_pal.world, g.c.x, g.c.z);
-                }
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     to_come = false;
@@ -18757,7 +18649,7 @@ async fn main() {
                     (get_time() % 3600.0) as f32,
                     set_water as f32,
                     // (2 and 3: a pond, no surf at its edge)
-                    if set_night { 1.0 } else { 0.0 } + if cur_pal.world == places::RANCH { 2.0 } else { 0.0 },
+                    if set_night { 1.0 } else { 0.0 } + if matches!(cur_pal.world.as_str(), places::RANCH | places::FJORD) { 2.0 } else { 0.0 },
                     WIND_PRESET_MULT[wind_preset].clamp(0.5, 2.2),
                 ),
             );
@@ -19405,7 +19297,7 @@ async fn main() {
                 320
             } else if cur_pal.world == minigames::arena::YARD {
                 60
-            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST | places::FORGE | places::KILN | places::RIDGE | places::LODE | places::KARST | places::RANCH) {
+            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST | places::FORGE | places::KILN | places::RIDGE | places::LODE | places::KARST | places::RANCH | places::FJORD) {
                 25 * set_post
             } else {
                 0
@@ -19480,7 +19372,7 @@ async fn main() {
                         );
                     } else if cur_pal.world == places::FROST {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
-                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST | places::FORGE | places::KILN | places::RIDGE | places::LODE | places::KARST | places::RANCH) {
+                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST | places::FORGE | places::KILN | places::RIDGE | places::LODE | places::KARST | places::RANCH | places::FJORD) {
                         let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
                         draw_rectangle(p[0], p[1], 3.5 + p[3] * 1.5, 2.0, c);
                     } else {
@@ -24244,34 +24136,6 @@ mod all_worlds_identity_tests {
     }
 
     #[test]
-    fn original_worlds_dressing_keeps_race_line_clear() {
-        for w in [
-            "Fjordland",
-        ] {
-            let mut pal = palette_for(w);
-            pal.seed = course_seed(w, "x");
-            let clear = obstacle_profile(pal.kind).clear;
-            let mut dressing = Vec::new();
-            let put = |o: &mut Vec<Landmark>, dx: f32, z: f32, lift: f32, bw: f32, h: f32, d: f32, col: Color| {
-                let x = pal.course.center_x(z, pal.seed) + dx;
-                o.push((Vec3::new(x, lift + h * 0.5, z), Vec3::new(bw, h, d), col));
-            };
-            original_world_dressing(w, &mut dressing, &put, pal.course.corridor);
-            assert!(dressing.len() >= 18, "{w} original dressing too sparse: {}", dressing.len());
-            for l in &dressing {
-                let cx = pal.course.center_x(l.0.z, pal.seed);
-                if l.0.z <= -110.0 && (l.0.x - cx).abs() < pal.course.corridor * 0.5 + 20.0 {
-                    assert!(
-                        (l.0.x - cx).abs() - l.1.x * 0.5 >= clear,
-                        "{w} original dressing on the race line at {:?}",
-                        l.0
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
     fn gate_polylines_load_from_data_files() {
         let sc = load_gates_from_file("Alizol", &worlds().iter().find(|w| w.world == "Alizol").unwrap().races[0]);
         assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "Alizol gates");
@@ -24782,26 +24646,6 @@ mod all_worlds_identity_tests {
 mod fjordgates229_tests {
     use super::*;
 
-    #[test]
-    fn fjordland_gates_ride_the_island_dome() {
-        let mut pal = palette_for("Fjordland");
-        pal.seed = course_seed("Fjordland", "FREESTYLE");
-        let flat = build_gates(pal.seed, &pal.course);
-        for g in &flat {
-            let lift = island_dome("Fjordland", g.c.x, g.c.z);
-            // the dome is what buried them: tens of metres along the course,
-            // more than the gates' own height, so unlifted they sat inside it
-            assert!(lift > 10.0, "dome at a gate: {lift}");
-        }
-        assert!(flat.iter().filter(|g| g.c.y < island_dome("Fjordland", g.c.x, g.c.z)).count() > flat.len() / 2);
-        // every other world is untouched
-        for w in [minigames::arena::DUNES, "Alizol"] {
-            assert_eq!(island_dome(w, 0.0, -430.0), 0.0, "{w}");
-        }
-        // the dome peaks over the course centre and fades to the sea
-        assert!(island_dome("Fjordland", 0.0, -430.0) > 45.0);
-        assert!(island_dome("Fjordland", 0.0, -2000.0) < 0.1);
-    }
 }
 
 #[cfg(test)]

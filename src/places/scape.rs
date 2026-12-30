@@ -553,7 +553,7 @@ fn paint(g: &mut Ground, s: &Spec) {
         }
         // washed stones along a lake
         let h = q.h[j * (n + 1) + i];
-        if steep < 1.5 && s.lakes.iter().any(|l| h < l[0] + 1.2 && h < l[0] + 0.45 + 0.35 * rough() && p.x > l[1] - 3.0 && p.x < l[3] + 3.0 && p.y > l[2] - 3.0 && p.y < l[4] + 3.0) {
+        if steep < 1.5 && !s.style.rocky && s.lakes.iter().any(|l| h < l[0] + 1.2 && h < l[0] + 0.45 + 0.35 * rough() && p.x > l[1] - 3.0 && p.x < l[3] + 3.0 && p.y > l[2] - 3.0 && p.y < l[4] + 3.0) {
             return (GRAVEL, 235, wet);
         }
         let (k, share) = (s.kind)(col, steep, p);

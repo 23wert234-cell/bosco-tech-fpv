@@ -353,6 +353,14 @@ Path | Status | Evidence and use
 `data/places/Etretat.hgt` | free licence: Etalab 2.0 | places.rs scenery; PLACES.md
 `data/places/Etretat.json` | free licence: ODbL 1.0 + local surveys | places.rs scenery; PLACES.md
 `data/places/Etretat_far.hgt` | free licence: Copernicus DEM | places.rs scenery; PLACES.md
+`data/places/Fjordland.hgt` | free licence: Kartverket, CC BY 4.0 | places/; tools/look_fjord.py; PLACES.md
+`data/places/Fjordland.jpg` | free licence: Kartverket, CC BY 4.0 (shape of the land; colours own) | places/; tools/look_fjord.py; PLACES.md
+`data/places/Fjordland.json` | free licence: Kartverket, CC BY 4.0 | places/; tools/look_fjord.py; PLACES.md
+`data/places/Fjordland_far.hgt` | free licence: Copernicus DEM | places/; tools/look_fjord.py; PLACES.md
+`data/places/Fjordland_land.hgt` | free licence: Kartverket, CC BY 4.0 | places/; tools/look_fjord.py; PLACES.md
+`data/places/Fjordland_land.jpg` | free licence: Kartverket, CC BY 4.0 (shape of the land; colours own) | places/; tools/look_fjord.py; PLACES.md
+`data/places/Fjordland_wide.hgt` | free licence: Kartverket, CC BY 4.0 | places/; tools/look_fjord.py; PLACES.md
+`data/places/Fjordland_wide.jpg` | free licence: Kartverket, CC BY 4.0 (shape of the land; colours own) | places/; tools/look_fjord.py; PLACES.md
 `data/places/FrostDam.hgt` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
 `data/places/FrostDam.jpg` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
 `data/places/FrostDam.json` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md

@@ -8,6 +8,10 @@
     float lies = smoothstep(0.86, 1.16, frost.a * 0.75 + some * 0.38 + dot(t.rgb, vec3(0.45)));
     col = mix(col, frost.rgb, lies);
 #endif
+#ifdef MISTY
+    // the green of wet birches under clouds
+    col = mix(vec3(dot(col, vec3(0.21, 0.72, 0.07))), col, 0.86) * vec3(0.88, 0.84, 0.86);
+#endif
 #ifdef NOON
     // (as in look.glsl)
     float day = (1.0 - LtLow) * (1.0 - LtLow) * (1.0 - LtNight);

@@ -24,9 +24,6 @@ pub(crate) fn load(name: &str, course: Option<&str>) -> World {
         None => Vec::new(),
         Some(c) => build_gates_for_course(name, c, pal.seed, &pal.course),
     };
-    for g in gates.iter_mut() {
-        g.c.y += island_dome(name, g.c.x, g.c.z);
-    }
     if name == voxel::WORLD {
         let (terr, pad, yaw) = voxel::enter(&mut gates);
         set_active_pad(pad, yaw);

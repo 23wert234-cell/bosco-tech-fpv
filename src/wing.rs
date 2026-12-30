@@ -1856,9 +1856,6 @@ pub(crate) mod tests {
         } else {
             build_gates_for_course(name, course, pal.seed, &pal.course)
         };
-        for g in gates.iter_mut() {
-            g.c.y += island_dome(name, g.c.x, g.c.z);
-        }
         if name == voxel::WORLD {
             let (t, pad, yaw) = voxel::enter(&mut gates);
             set_active_pad(pad, yaw);

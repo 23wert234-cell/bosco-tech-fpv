@@ -6,10 +6,19 @@
     float sun = lt_sun(wpos, up);
     vec3 sky = lt_mirror(normalize(R), clamp(0.04 + d * 0.0006, 0.0, 0.35), open);
     if (LtV[21].w > 0.5) sky = mix(sky, lt_sky(normalize(R)), smoothstep(30.0, 120.0, d));
+    if (LtV[21].w > 1.5) {
+        // a fjord: dark walls stand in it to the north and south
+        vec2 to = normalize(R.xz + 0.0001);
+        float high = 0.13 + 0.50 * smoothstep(0.0, 1.0, abs(to.y)) + (noise(to * 5.0 + 3.0) - 0.5) * 0.16;
+        vec3 rock = vec3(0.105, 0.110, 0.095) * (LtAmb + LtSun * 0.16);
+        sky = mix(rock, sky, smoothstep(high - 0.10, high + 0.12, normalize(R).y));
+    }
     // what comes back out of the water: little, and green or brown
     float deep = clamp(1.0 - exp(-max(depth, 0.0) * 0.55), 0.0, 1.0);
     vec3 light = LtAmb * open + LtSun * (max(LtDir.y, 0.0) * sun);
     vec3 own = lt_lin(clamp(color.rgb, 0.0, 1.0));
+    // peat and glacier meal
+    if (LtV[21].w > 1.5) own *= vec3(1.0, 0.62, 0.42);
     vec3 body = mix(own * 1.9 + vec3(0.010, 0.016, 0.012), own * 0.8, deep) * light;
     vec3 col = mix(body, sky, fres);
     float rs = max(dot(R, LtDir), 0.0);
@@ -26,6 +35,8 @@
     alpha = max(alpha, white * 0.6);
     // (a pond ends in wet mud)
     alpha *= WatCfg.z < 1.5 ? smoothstep(-0.04, 0.10, depth) : smoothstep(0.0, 0.42, depth);
+    // (nothing of the piles is seen deep down)
+    if (LtV[21].w > 1.5) alpha = mix(alpha, 1.0, smoothstep(0.8, 3.0, depth));
     if (CamPos.y < wpos.y) {
         vec3 B = normalize(vec3(g.x * 3.0, 1.0, g.y * 3.0));
         float window = smoothstep(0.58, 0.80, -dot(B, V));

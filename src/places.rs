@@ -24,6 +24,7 @@ mod ridge;
 mod lode;
 mod karst;
 mod ranch;
+mod fjord;
 mod etretat;
 mod landwasser;
 mod paris;
@@ -58,8 +59,9 @@ pub const RIDGE: &str = "RidgeShell";
 pub const LODE: &str = "RedLode";
 pub const KARST: &str = "KarstTown";
 pub const RANCH: &str = "PrairieRanch";
+pub const FJORD: &str = "Fjordland";
 pub const ODER: &str = "OderPowerhouse";
-pub const WORLDS: [&str; 21] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, SANTA_MONICA, PALOS_VERDES, ALPINE, ARENA, COVE, WADI, FROST, FORGE, KILN, RIDGE, LODE, KARST, RANCH];
+pub const WORLDS: [&str; 22] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, SANTA_MONICA, PALOS_VERDES, ALPINE, ARENA, COVE, WADI, FROST, FORGE, KILN, RIDGE, LODE, KARST, RANCH, FJORD];
 
 /// The map somebody made with the editor (`custom::set`).
 pub const CUSTOM: &str = "Custom";
@@ -85,6 +87,7 @@ pub fn modern(world: &str) -> Option<(&'static str, &'static look::Style)> {
         LODE => Some((LODE, &look::LODES)),
         KARST => Some((KARST, &look::KARSTS)),
         RANCH => Some((RANCH, &look::RANCHES)),
+        FJORD => Some((FJORD, &look::FJORDS)),
         _ => None,
     }
 }
@@ -1355,6 +1358,7 @@ pub fn plan(world: &str) -> Plan {
         18 => lode::plan(),
         19 => karst::plan(),
         20 => ranch::plan(),
+        21 => fjord::plan(),
         _ => custom::plan(),
     }
 }
@@ -2319,7 +2323,7 @@ pub fn in_stream(at: Vec3) -> bool {
 /// Open sea around the map.
 pub fn outer_water() -> Vec<Mesh> {
     with(|p| {
-        let Some(l) = p.plan.water.first().filter(|_| matches!(name_of(p.kind), ETRETAT | PALOS_VERDES | COVE | CUSTOM)) else { return Vec::new() };
+        let Some(l) = p.plan.water.first().filter(|_| matches!(name_of(p.kind), ETRETAT | PALOS_VERDES | COVE | FJORD | CUSTOM)) else { return Vec::new() };
         let (half, y) = (p.plan.half, l.0.y + l.1.y * 0.5);
         let far = 4950.0;
         let mut m = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
@@ -2494,6 +2498,7 @@ fn courses(world: &str) -> &'static [Course] {
         LODE => lode::COURSES,
         KARST => karst::COURSES,
         RANCH => ranch::COURSES,
+        FJORD => fjord::COURSES,
         PARIS => &[("Paris_TowerDive", paris::DIVE), ("Paris_SeineBridges", paris::SEINE), ("Paris_ChampDeMars", paris::MARS), ("Paris_Rooftops", paris::ROOFS)],
         _ => &[],
     }
@@ -2535,7 +2540,8 @@ pub fn gates_of(list: &[(f32, f32, f32, u8)]) -> Vec<Gate> {
             let from = if i > 0 { flat(c[i] - c[i - 1]) } else { Vec3::ZERO };
             let to = if i + 1 < c.len() { flat(c[i + 1] - c[i]) } else { Vec3::ZERO };
             let d = if i == 0 { to } else { from + to };
-            Gate { c: c[i], yaw: d.x.atan2(d.z), flash: 0.0, shape: list[i].3 }
+            // (a height of -0.0 becomes 0.0)
+            Gate { c: c[i] + Vec3::ZERO, yaw: d.x.atan2(d.z), flash: 0.0, shape: list[i].3 }
         })
         .collect()
 }
@@ -2564,6 +2570,7 @@ pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
         LODE => ([0.30, 0.52, 0.84], [0.52, 0.42, 0.32], [0.50, 0.38, 0.33]),
         KARST => ([0.31, 0.54, 0.83], [0.44, 0.55, 0.34], [0.58, 0.58, 0.55]),
         RANCH => ([0.29, 0.52, 0.86], [0.62, 0.55, 0.38], [0.62, 0.57, 0.47]),
+        FJORD => ([0.42, 0.54, 0.68], [0.40, 0.47, 0.32], [0.46, 0.47, 0.47]),
         PARIS => ([0.34, 0.54, 0.84], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
         PALOS_VERDES => ([0.27, 0.51, 0.86], [0.44, 0.56, 0.32], [0.72, 0.62, 0.46]),
         SANTA_MONICA => ([0.28, 0.52, 0.86], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
@@ -2608,6 +2615,8 @@ pub fn sun(world: &str) -> Option<Vec3> {
         LODE => (39.0, 0.94, 0.34),
         KARST => (46.0, 0.85, 0.53),
         RANCH => (36.0, -0.62, 0.78),
+        // evening: along the fjord from the west, it grazes the great wall
+        FJORD => (26.0, -0.975, 0.22),
         // afternoon, from beyond the left bank
         PARIS => (42.0, -0.74, 0.62),
         CUSTOM => (42.0, -0.66, 0.60),
@@ -2640,6 +2649,8 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         LODE => Some((400.0, 6600.0)),
         KARST => Some((360.0, 5600.0)),
         RANCH => Some((440.0, 7600.0)),
+        // damp air
+        FJORD => Some((140.0, 3000.0)),
         _ => None,
     }
 }
@@ -4253,7 +4264,7 @@ mod tests {
             }
             let (_, t, marks, pad, yaw) = enter(w);
             set_active_pad(pad, yaw);
-            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS || w == PALOS_VERDES || w == ALPINE || w == COVE || w == WADI || w == FORGE { 1 } else if w == LODE { 2 } else if w == KARST { 3 } else if w == RANCH { 1 } else if w == RUDERSDORF { 3 } else if w == ODER { 8 } else if w == ARENA { 9 } else { 0 });
+            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS || w == PALOS_VERDES || w == ALPINE || w == COVE || w == WADI || w == FORGE { 1 } else if w == LODE { 2 } else if w == KARST { 3 } else if w == RANCH || w == FJORD { 1 } else if w == RUDERSDORF { 3 } else if w == ODER { 8 } else if w == ARENA { 9 } else { 0 });
             assert_eq!(water_rects(&marks).len(), marks.len(), "{w}: too little blue to count as water");
             assert!(t.h.iter().all(|h| h.is_finite()));
             let p = ACTIVE.with(|a| a.borrow().clone()).unwrap();

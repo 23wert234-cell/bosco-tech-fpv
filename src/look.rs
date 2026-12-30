@@ -26,6 +26,7 @@ pub mod shell;
 pub mod iron;
 pub mod lotus;
 pub mod ranch;
+pub mod fjord;
 pub mod mine;
 
 use kit::{Kit, Mat, MATS};
@@ -79,6 +80,10 @@ pub struct Style {
     /// puddles are shallow and muddy, straw stands short and close, no big
     /// stones lie about
     pub mud: bool,
+    /// bare rock down to the sea, no washed stones along it
+    pub rocky: bool,
+    /// low clouds on the walls (light/mist.glsl)
+    pub misty: bool,
 }
 
 /// Stone, dirt and meadows, leaf trees.
@@ -97,6 +102,8 @@ pub const YARD: Style = Style {
     lamps: false,
     mud: false,
     gold: false,
+    rocky: false,
+    misty: false,
 };
 /// The same with firs.
 pub const ALPS: Style = Style {
@@ -216,6 +223,12 @@ pub const KARSTS: Style = Style {
     plants: "plants_alp",
     swap: &[
         STUCCO,
+        // boards rain keeps clean of dust
+        (Mat::Wood, ("SOLID;MOSS;WEAR 0.0", "wood_c", "wood_n", [0.52, 0.588, 0.6, 0.66, 0.12, 1.6, 0.4, 0.0])),
+        (Mat::Plank, ("SOLID;TURN;MOSS;WEAR 0.0", "wood_c", "wood_n", [0.52, 0.588, 0.4, 0.70, 0.12, 1.6, 0.4, 0.0])),
+        (Mat::Stone, ("SOLID;VARY;MOSS;WEAR 1.0", "blocks_c", "blocks_n", [0.30, 0.587, 0.6, 0.72, 0.10, 0.9, 0.4, 0.8])),
+        // wet concrete, moss in its corners
+        (Mat::Concrete, ("SOLID;MOSS;WEAR 1.6", "concrete_c", "concrete_n", [0.33, 0.60, 0.8, 0.86, 0.10, 1.0, 0.6, 1.5])),
         (Mat::Shingle, ("SOLID;MOSS;WEAR 11.0", "slate_c", "tiles_n", [0.40, 0.50, 0.0, 1.0, 0.0, 1.8, 0.4, 0.8])),
         (Mat::Stone, ("SOLID;VARY;WEAR 1.0", "blocks_c", "blocks_n", [0.42, 0.587, 0.6, 0.72, 0.35, 1.6, 0.4, 1.0])),
         // cloth
@@ -245,6 +258,28 @@ pub const RANCHES: Style = Style {
     mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster],
     dry: true,
     gold: true,
+    blades: true,
+    ..YARD
+};
+
+/// A fjord: rock, moss and turf, painted boards, slate; water that falls.
+pub const FJORDS: Style = Style {
+    dirt: ("rock", 0.21, 0.150),
+    rocky: true,
+    misty: true,
+    plants: "plants_alp",
+    swap: &[
+        (Mat::Shingle, ("SOLID;MOSS;WEAR 11.0", "slate_c", "tiles_n", [0.40, 0.50, 0.0, 1.0, 0.0, 1.8, 0.4, 0.8])),
+        (Mat::Sheet, ("SOLID;RUSTY;WEAR 2.0", "sheet_c", "sheet_n", [0.42, 0.667, 0.7, 0.355, 0.12, 1.0, 0.4, 0.45])),
+        (Mat::Metal, ("SOLID;METAL;VARY", "metal_c", "metal_n", [0.7, 0.37, 0.0, 1.0, 0.25, 0.8, 1.2, 0.0])),
+        (Mat::Rubber, ("SOLID;LANTERN", "sand_c", "sand_n", [1.3, 0.35, 0.0, 1.0, 0.0, 0.10, 0.3, 0.0])),
+        // turf on roofs
+        (Mat::Gravel, ("SOLID;VARY", "grass_c", "grass_n", [0.45, 0.44, 0.0, 1.0, 0.0, 1.6, 0.4, 0.0])),
+        (Mat::Rock, ("SOLID;CRAGGY", "rock_c", "rock_n", [0.23, 0.384, 0.0, 1.0, 0.0, 1.5, 0.5, 0.0])),
+        (Mat::Brick, ("SOLID;FALLS", "snow_c", "snow_n", [0.45, 0.8, 0.0, 1.0, 0.0, 0.5, 0.6, 0.0])),
+    ],
+    lamps: true,
+    mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster, Mat::Brick],
     blades: true,
     ..YARD
 };
@@ -1269,7 +1304,9 @@ impl Mats {
         let vs = unpacked(&FOG_VS.replace("varying lowp", "varying highp").replace("v_nrm = normal;", "v_nrm = unpack(normal);"));
         let plants = unpacked(include_str!("look/plants_vs.glsl"));
         let on = format!("#version 100\n{}{}{}", if lit { "#define LIT\n" } else { "" }, if style.snow { "#define SNOWS\n" } else { "" }, if style.noon { "#define NOON\n" } else { "" });
-        let [plants, leaf] = [&*plants, include_str!("look/plants_fs.glsl")].map(|s| s.replacen("#version 100\n", &on, 1));
+        let on = if style.misty { on + "#define MISTY\n" } else { on };
+        let clouds = |s: String| if style.misty { s.replacen("void main()", concat!(include_str!("light/mist.glsl"), "\nvoid main()"), 1) } else { s };
+        let [plants, leaf] = [&*plants, include_str!("look/plants_fs.glsl")].map(|s| clouds(s.replacen("#version 100\n", &on, 1)));
         // what glass and water mirror
         let rich = matches!(want, Quality::Rich | Quality::Best);
         let env = rich.then(|| get("env"));
@@ -1299,7 +1336,7 @@ impl Mats {
             };
             // (what the shared light knows of dirt on the ground is not for snow)
             let set = if style.snow && set.contains("GROUND") && !set.contains("WEAR 0.0") { set.split(';').filter(|s| !s.starts_with("WEAR")).collect::<Vec<_>>().join(";") } else { set.to_string() };
-            let set = shader(&format!("{}{}{}{}{set}", if lit { "LIT;" } else { "" }, if style.snow { "SNOWS;" } else if style.lamps { "LAMPS;" } else { "" }, if style.noon { if style.dry { "NOON;SCRUB;" } else { "NOON;" } } else { "" }, match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" }));
+            let set = clouds(shader(&format!("{}{}{}{}{}{set}", if style.misty { "MISTY;" } else { "" }, if lit { "LIT;" } else { "" }, if style.snow { "SNOWS;" } else if style.lamps { "LAMPS;" } else { "" }, if style.noon { if style.dry { "NOON;SCRUB;" } else { "NOON;" } } else { "" }, match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" })));
             let (kind, vertex, fragment) = if set.contains("PLANTS") { (crate::light::Kind::LookLeaf, &plants, &*leaf) } else { (crate::light::Kind::Look, &vs, &*set) };
             let new = lit.then(|| crate::light::patch(kind, vertex, fragment));
             let source = new.as_ref().map_or(ShaderSource::Glsl { vertex, fragment }, |n| ShaderSource::Glsl { vertex: &n.0, fragment: &n.1 });

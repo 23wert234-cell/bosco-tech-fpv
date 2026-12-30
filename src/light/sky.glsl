@@ -8,13 +8,17 @@
         // sheets of cloud: lit from above, thin rims shine toward the sun
         vec2 cuv = (rd.xz / (rd.y + 0.14)) * 0.65 + vec2(SkyCfg.y * 0.0045, SkyCfg.y * 0.0018);
         float c1 = sky_fbm(cuv);
+        // over the fjord the clouds seldom part
+        float shut = step(1.5, LtV[21].w);
+        c1 += 0.25 * shut;
         if (c1 > 0.34) {
             float c2 = sky_fbm(cuv * 2.4 - vec2(SkyCfg.y * 0.003, 0.0));
             float cov = smoothstep(0.49, 0.78, c1 * 0.75 + c2 * 0.25);
             float shade = smoothstep(0.42, 0.80, c2);
             float rim = pow(cos_p, 12.0) * (1.0 - cov);
             vec3 col = LtSun * (0.20 + 0.16 * (1.0 - shade) + 0.9 * rim) + LtAmb * 0.75;
-            cover = cov * smoothstep(0.015, 0.18, rd.y) * mix(0.72, 0.30, night);
+            cover = cov * smoothstep(0.015, 0.18, rd.y) * mix(0.72 + 0.20 * shut, 0.30, night);
+            col = mix(col, LtSun * (0.10 + 0.15 * (1.0 - shade) + 0.5 * rim) + LtAmb * 0.62, shut);
             sky = mix(sky, col, cover);
         }
     }
