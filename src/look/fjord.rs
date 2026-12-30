@@ -102,9 +102,9 @@ pub fn quay(k: &mut Kit, l: f32, w: f32, bed: &dyn Fn(f32, f32) -> f32, seed: i3
 pub fn paving(k: &mut Kit, a: f32, b: f32) {
     // moss and earth between the setts; further off it is one floor
     k.paint(Mat::Gravel, [0.20, 0.22, 0.13]);
-    k.block(v3(-a + 0.05, -0.30, -b + 0.05), v3(a - 0.05, -0.024, b - 0.05), 0.0);
+    k.block(v3(-a + 0.05, -0.36, -b + 0.05), v3(a - 0.05, -0.024, b - 0.05), 0.0);
     k.paint(Mat::Concrete, STONE);
-    k.fine(8, |k| k.block(v3(-a + 0.05, -0.20, -b + 0.05), v3(a - 0.05, -0.010, b - 0.05), 0.0));
+    k.fine(8, |k| k.block(v3(-a + 0.12, -0.20, -b + 0.12), v3(a - 0.12, -0.0165, b - 0.12), 0.0));
     // kerb
     k.paint(Mat::Concrete, tone(STONE, 0.86));
     for s in [-1.0f32, 1.0] {
@@ -159,6 +159,11 @@ pub fn paving(k: &mut Kit, a: f32, b: f32) {
             k.block(q - v3(h, 0.004, h * 0.7), q + v3(h, 0.0015, h * 0.7), 0.0);
         }
     });
+}
+/// A face that looks down, hidden in what stands over water: houses are made for solid
+/// ground and have none, so the room below them would count as filled.
+pub fn under(k: &mut Kit, x: (f32, f32), z: (f32, f32), y: f32) {
+    k.quad([v3(x.0, y, z.0), v3(x.1, y, z.0), v3(x.1, y, z.1), v3(x.0, y, z.1)]);
 }
 /// Granite of the setts.
 const STONE: [f32; 3] = [0.262, 0.296, 0.332];
@@ -600,6 +605,13 @@ fn hull(k: &mut Kit, l: f32, w: f32, up: f32, deep: f32, col: [f32; 3]) -> impl 
     let v: Vec<u32> = rings[0].iter().map(|p| k.vert(*p, -Vec3::X)).collect();
     for j in 1..v.len() - 1 {
         k.tri([v[0], v[j], v[j + 1]]);
+    }
+    // (bulkheads for whoever counts roofs and ceilings: `under`)
+    for x in xs.windows(2) {
+        let w = edge(x[0]).1.min(edge(x[1]).1) * 0.96;
+        under(k, (x[0], x[1]), (-w, w), up * 0.35);
+        under(k, (x[0], x[1]), (-w, w), up * 0.36);
+        under(k, (x[0], x[1]), (-w, w), up * 0.37);
     }
     // bulwark inside, deck, rail and a rubbing strake
     let deck = move |x: f32| edge(x).0 - 0.42 * up.min(1.0);

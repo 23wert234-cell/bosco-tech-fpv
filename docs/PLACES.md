@@ -738,6 +738,43 @@ middle.
 Up to 8 m above them nothing is in the way. The goals stand just outside of the
 turf's lines, 54.9 m from the middle.
 
+## Stormfjord
+
+![Stormfjord](worlds/stormfjord.jpg)
+
+1 x 1 km of a deep fjord with a fishing village on piles. **The village does not stand
+there:** the ground is that of a stretch of coast in the north of Norway, where nothing
+is built that the game shows. The game does not say which one.
+
+- From data (Kartverket, 1 m, CC BY 4.0): relief, shore and every tree
+  (`tools/look_fjord.py`). Copernicus GLO-30 further off.
+- Made up: the island, the skerries and the bed of the sea; it is nowhere deeper than
+  4.3 m, as the game knows no more than 4.5 m of water and what sinks deeper would fly
+  on below it. No picture from the air is open to all, so the colours are worked out
+  from the shape of the land: rock where it is steep, dark where water runs, lichen,
+  heath and grass where something can grow, a black line and weed at the shore.
+- Made up, too (`src/look/fjord.rs`, `src/places/fjord.rs`): cabins on piles, quays and
+  jetties, an open fish hall, sheds for boats, racks with fish, a church of tarred
+  wood, a square white light, a hanging bridge, an arch of rock, boats and pens. They
+  are no likeness of a certain place and carry no writing.
+- Water falls where the land is steepest above the sea: four high falls and a brook.
+  They hang a metre clear of the wall, as it is drawn coarser from afar.
+- Weather: low clouds on the walls (`src/light/mist.glsl`), spray below the falls, a
+  grey sky and white horses out in the open. No rain, and none of it stands
+  where one races: the clouds begin 90 m away.
+- Lamps on the quays, in the hall, on the ropes of the bridge and in the arch burn from
+  late afternoon until morning.
+- Simplified: boats, nets and fish hang and lie still.
+- Courses: 16, through the arch (Through The Arch, Harbour Lap), the hall (Hall Of
+  Nets, Church Bells), below the bridge (Under The Ropes, Stormfjord), around the light
+  (Keepers Round), the racks (Stockfish Row), the pens (Pen Patrol), the skerries
+  (Skerry Slalom) and the sheds (Boathouse Bay), down the brook (Down The Brook), along
+  the shelf (Shelf Road), behind the cabins (Painted Row) and out to the falls (Wall Of
+  Water, Headland Falls). The demo pilot flies them all in the test
+  `new_maps_can_be_flown`.
+- It took the place of an older map under the same name and number, which had no
+  courses. The mini game Ribbon Cutting was played on the old land and still is.
+
 ## Old maps that are real places
 
 Being rebuilt one after the other from open data. The old maps' own data is not

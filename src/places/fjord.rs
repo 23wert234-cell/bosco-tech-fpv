@@ -244,6 +244,9 @@ fn village(k: &mut Kit, g: &Ground, part: usize) {
         k.place(v3(x, DECK, 105.9 + 0.25 * dice(i as i32, 7)), PI);
         let t = 0.88 + 0.22 * dice(i as i32, 8);
         f::cabin(k, &Cabin { a, b, eaves, col: tone(paint_of(col), t), turf: sod, seed: 500 + i as i32 }, -0.12);
+        k.paint(M::Plank, [0.3; 3]);
+        f::under(k, (-a - 0.3, a + 0.3), (-b - 0.3, b + 0.7), -0.021);
+        f::under(k, (-a - 0.3, a + 0.3), (-b - 0.3, b + 0.7), -0.023);
     }
     for (i, (x, z, yaw, a, b, eaves, col, sod)) in HILL.into_iter().enumerate().filter(|(i, _)| i % 3 == part) {
         k.thing(format!("house on the hill {i}"), Kind::Stands, &[]);
@@ -255,6 +258,9 @@ fn village(k: &mut Kit, g: &Ground, part: usize) {
         k.thing("hall", Kind::Held, &["quay"]);
         k.place(v3(HALL.0, DECK - 0.04, HALL.1), -FRAC_PI_2);
         f::fish_hall(k, 71);
+        k.paint(M::Plank, [0.3; 3]);
+        f::under(k, (-5.9, 5.9), (-10.95, 10.95), 0.019);
+        f::under(k, (-5.9, 5.9), (-10.95, 10.95), 0.017);
         for (i, (x, z)) in SHEDS.into_iter().enumerate() {
             k.thing(format!("house for a boat {i}"), Kind::Stands, &[]);
             k.place(v3(x, 1.27, z), PI + 0.06 * (dice(i as i32, 10) - 0.5));
@@ -404,7 +410,7 @@ fn stones(k: &mut Kit, g: &Ground, s: &Spec) {
     boulders(k, g, s, 26, (-15.0, 116.0, 48.0), (0.35, 1.3), grey, 1);
     boulders(k, g, s, 22, (-110.0, 112.0, 40.0), (0.4, 1.6), grey, 2);
     boulders(k, g, s, 14, (30.0, -8.0, 34.0), (0.35, 1.2), grey, 3);
-    boulders(k, g, s, 80, (24.0, 170.0, 68.0), (0.5, 2.8), grey, 4);
+    boulders(k, g, s, 80, (52.0, 172.0, 68.0), (0.5, 2.8), grey, 4);
     boulders(k, g, s, 34, (-190.0, 128.0, 38.0), (0.4, 2.4), grey, 6);
     boulders(k, g, s, 30, (120.0, 100.0, 60.0), (0.5, 2.2), grey, 5);
 }
@@ -482,6 +488,50 @@ fn print_falls() {
         let l = descent(&g, vec2(x, z), HALF - 4.0);
         println!("FALL &{:?},", l.iter().enumerate().filter(|(i, _)| i % 4 == 0 || i + 1 == l.len()).map(|(_, p)| (p.x.round(), p.y.round())).collect::<Vec<_>>());
     }
+}
+
+/// What takes place below something is open: every solid thing has as many
+/// ceilings as roofs over any spot under it (`Tris::inside` counts them).
+#[test]
+fn all_is_closed_from_below() {
+    let (_, s) = make();
+    let k = &s.kit;
+    let mut bad = Vec::new();
+    // (what stands on the ground may be open there)
+    for t in k.things.iter().filter(|t| t.name == "hall" || t.name.starts_with("cutter") || t.name.starts_with("house") && t.kind == Kind::Held) {
+        let tris: Vec<[Vec3; 3]> = k.t[t.from..t.to].iter().filter(|q| q.solid).map(|q| q.i.map(|i| k.v[i as usize].position)).collect();
+        let (lo, hi) = tris.iter().flatten().fold((Vec3::MAX, Vec3::MIN), |b, p| (b.0.min(*p), b.1.max(*p)));
+        let (mut n, mut off, mut spot) = (0, 0, Vec3::ZERO);
+        let e = 0.23f32.max((hi - lo).x.max((hi - lo).z) / 150.0);
+        let mut x = lo.x + 0.1137;
+        while x < hi.x {
+            let mut z = lo.z + 0.0931;
+            while z < hi.z {
+                let mut sum = 0i32;
+                for [a, b, c] in tris.iter().filter(|q| q.iter().any(|p| p.x >= x) && q.iter().any(|p| p.x <= x) && q.iter().any(|p| p.z >= z) && q.iter().any(|p| p.z <= z)) {
+                    let h = |p: &Vec3, q: &Vec3| (q.x - p.x) * (z - p.z) - (q.z - p.z) * (x - p.x);
+                    let (u, v, w) = (h(b, c), h(c, a), h(a, b));
+                    if u > 0.0 && v > 0.0 && w > 0.0 {
+                        sum -= 1;
+                    } else if u < 0.0 && v < 0.0 && w < 0.0 {
+                        sum += 1;
+                    }
+                }
+                n += 1;
+                if sum > 0 {
+                    off += 1;
+                    spot = v3(x, lo.y, z);
+                }
+                z += e;
+            }
+            x += e;
+        }
+        // (a rail stands out over the side of a boat)
+        if off * if t.kind == Kind::Floats { 10 } else { 200 } > n {
+            bad.push(format!("{}: {off} of {n} columns, as at {spot:.2}", t.name));
+        }
+    }
+    assert!(bad.is_empty(), "{} open:\n{}", bad.len(), bad.join("\n"));
 }
 
 /// Nothing clips, floats or flickers.

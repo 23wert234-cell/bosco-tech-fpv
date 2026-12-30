@@ -27,7 +27,7 @@ view() {
     CoveTown) echo "1 12,30,72,-70,8,-30" ;;
     Alizol) echo "1 110,40,-110,0,5,0" ;;
     PalosVerdes) echo "1 =-620,120,380,-250,50,-60" ;;
-    Fjordland) echo "1 0,30,70,0,8,-60" ;;
+    Fjordland) echo "1 =-104,30,58,20,8,84" ;;
     BlockWorld) echo "1 110,40,-110,0,5,0" ;;
     # with a = in front: map coordinates instead
     Landwasser) echo "1 =-95,98,95,12,78,-4" ;;

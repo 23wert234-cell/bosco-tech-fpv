@@ -48,6 +48,7 @@ or WAV for these clips. Check the mix by ear on both platforms.
 Map data of the real places: © OpenStreetMap contributors (ODbL); Source:
 Federal Office of Topography swisstopo; IGN – LiDAR HD, BD TOPO and BD ORTHO (Licence Ouverte 2.0);
 © GeoBasis-DE / LGB, dl-de/by-2-0, data changed;
+© Kartverket (Norway), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), data changed;
 Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights
 reserved. Details in [docs/PLACES.md](docs/PLACES.md) and, for the scanned

@@ -267,7 +267,7 @@ Path | Status | Evidence and use
 `assets/previews/DriftYard.jpg` | own render of own arena | maps.rs; tools/render_maps.sh
 `assets/previews/DryKiln.jpg` | own render; underlying rights: USGS, public domain | maps.rs; tools/render_maps.sh
 `assets/previews/Etretat.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/Fjordland.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/Fjordland.jpg` | own render; underlying rights: Kartverket, CC BY 4.0 | maps.rs; tools/render_maps.sh
 `assets/previews/FrostDam.jpg` | own render; underlying rights: swisstopo open government data | maps.rs; tools/render_maps.sh
 `assets/previews/GoatPasture.jpg` | own render of own arena | maps.rs; tools/render_maps.sh
 `assets/previews/KarstTown.jpg` | own render; underlying rights: USGS, public domain | maps.rs; tools/render_maps.sh
@@ -286,7 +286,7 @@ Path | Status | Evidence and use
 `assets/previews/TheCage.jpg` | own render of own arena | maps.rs; tools/render_maps.sh
 `assets/previews/ValleyStadium.jpg` | own render; underlying rights: swisstopo open government data | maps.rs; tools/render_maps.sh
 `assets/previews/WadiTemple.jpg` | own render; underlying rights: USGS, public domain | maps.rs; tools/render_maps.sh
-`assets/previews/WindyMeadow.jpg` | own render of own arena; sky and soil of Fjordland | maps.rs; tools/render_maps.sh
+`assets/previews/WindyMeadow.jpg` | own render of own arena; sky and soil of the old Fjordland | maps.rs; tools/render_maps.sh
 `assets/scan/age.jpg` | own work | light.rs; tools/age_pack.py
 `assets/scan/asphalt_04.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/asphalt_04; authors in docs/LIGHT.md
 `assets/scan/bark_brown_02.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/bark_brown_02; authors in docs/LIGHT.md
@@ -356,9 +356,11 @@ Path | Status | Evidence and use
 `data/places/Fjordland.hgt` | free licence: Kartverket, CC BY 4.0 | places/; tools/look_fjord.py; PLACES.md
 `data/places/Fjordland.jpg` | free licence: Kartverket, CC BY 4.0 (shape of the land; colours own) | places/; tools/look_fjord.py; PLACES.md
 `data/places/Fjordland.json` | free licence: Kartverket, CC BY 4.0 | places/; tools/look_fjord.py; PLACES.md
+`data/places/Fjordland.sky` | own, worked out from the map | places/; tools/look_light.py
 `data/places/Fjordland_far.hgt` | free licence: Copernicus DEM | places/; tools/look_fjord.py; PLACES.md
 `data/places/Fjordland_land.hgt` | free licence: Kartverket, CC BY 4.0 | places/; tools/look_fjord.py; PLACES.md
 `data/places/Fjordland_land.jpg` | free licence: Kartverket, CC BY 4.0 (shape of the land; colours own) | places/; tools/look_fjord.py; PLACES.md
+`data/places/Fjordland_light.jpg` | own, worked out from the map | places/; tools/look_light.py
 `data/places/Fjordland_wide.hgt` | free licence: Kartverket, CC BY 4.0 | places/; tools/look_fjord.py; PLACES.md
 `data/places/Fjordland_wide.jpg` | free licence: Kartverket, CC BY 4.0 (shape of the land; colours own) | places/; tools/look_fjord.py; PLACES.md
 `data/places/FrostDam.hgt` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
