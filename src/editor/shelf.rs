@@ -117,7 +117,7 @@ enum Row {
 
 impl Shelf {
     pub fn new() -> Shelf {
-        Shelf { maps: Vec::new(), at: 0, tab: 3, note: (String::new(), 0.0), guest: None, name: None, picture: None, flight: None, start: false, edit: None }
+        Shelf { maps: Vec::new(), at: 0, tab: crate::pages::CREATE, note: (String::new(), 0.0), guest: None, name: None, picture: None, flight: None, start: false, edit: None }
     }
 
     pub fn open(&mut self, tab: usize) {
@@ -135,7 +135,7 @@ impl Shelf {
 
     /// The row of the list that is picked first: a game to play, or NEW MAP.
     pub fn first(&self) -> usize {
-        if self.tab == 1 { Self::head().len() } else { 0 }
+        if self.tab == crate::pages::SOLO { Self::head().len() } else { 0 }
     }
 
     pub fn say(&mut self, s: impl Into<String>) {
@@ -217,7 +217,7 @@ impl Shelf {
 
     pub fn title(&self, sub: usize) -> String {
         match sub {
-            MAPS => if self.tab == 1 { "CUSTOM GAMES" } else { "MAP EDITOR" }.into(),
+            MAPS => if self.tab == crate::pages::SOLO { "CUSTOM GAMES" } else { "MAP EDITOR" }.into(),
             ARRIVED => self.guest.as_ref().map_or(String::new(), |g| g.0.name.clone()),
             _ => self.maps.get(self.at).map_or(String::new(), |e| e.map.name.clone()),
         }
@@ -270,7 +270,7 @@ impl Shelf {
                         return Act::None;
                     }
                     self.at = i;
-                    Act::Page(GAME, (self.tab == 3 && Self::builds()) as usize)
+                    Act::Page(GAME, (self.tab == crate::pages::CREATE && Self::builds()) as usize)
                 }
             },
             GAME => {
@@ -411,7 +411,7 @@ impl Shelf {
         match store::arrived() {
             Some(r) => {
                 if !(MAPS..=LAST).contains(&sub) {
-                    self.open(1);
+                    self.open(crate::pages::SOLO);
                 }
                 match r {
                     Ok((name, b)) => {
@@ -552,21 +552,23 @@ impl Shelf {
 
     // ---- drawing ----
 
-    /// Beside the list: the picture and what is known of the map.
-    pub fn draw(&mut self, sub: usize, sel: usize) {
-        let (cw, x, y) = (screen_width(), screen_width() / 2.0 + 250.0, 306.0);
-        let mut hint = match sub {
-            MAPS if Self::builds() => "ENTER OPENS  ·  OR DROP A .BOSCO FILE ON THIS WINDOW  ·  ESC BACK",
-            MAPS => "MAPS THAT WERE SENT TO YOU CAN BE FLOWN HERE",
-            GAME => "A/D OR CLICK ADJUSTS  ·  ENTER PICKS  ·  ESC BACK",
-            ARRIVED => "A MAP FROM SOMEBODY ELSE",
-            _ => "IT CANNOT BE BROUGHT BACK",
-        }.to_string();
-        let mut col = GREEN;
+    /// What just happened, or what the page is for.
+    pub fn hint(&self, sub: usize) -> String {
         if self.note.1 > 0.0 {
-            (hint, col) = (self.note.0.clone(), AMBER);
+            return self.note.0.clone();
         }
-        draw_text(&hint, (cw / 2.0 - 120.0).min(cw - measure_text(&hint, None, 15, 1.0).width - 12.0).max(12.0), 330.0 + 9.0 * crate::MENU_ROW_H + 16.0, 15.0, col);
+        match sub {
+            MAPS if Self::builds() => "Pick a map, or drop a .bosco file on this window.",
+            MAPS => "Maps that were sent to you can be flown here.",
+            GAME => "The rules of the game on this map, and what can be done with it.",
+            ARRIVED => "A map from somebody else.",
+            _ => "It cannot be brought back.",
+        }.into()
+    }
+
+    /// Beside the list: the picture and what is known of the map.
+    pub fn draw(&mut self, sub: usize, sel: usize, side: Rect) {
+        let (x, y) = (side.x, side.y);
         let e = match sub {
             MAPS => sel.checked_sub(Self::head().len()).and_then(|i| self.maps.get(i)).map(|e| (&*e.map, e.hash)),
             ARRIVED => self.guest.as_ref().map(|g| (&g.0, 1)),
@@ -580,7 +582,7 @@ impl Shelf {
             }
             return;
         };
-        let w = (cw - x - 16.0).clamp(120.0, 360.0);
+        let w = side.w.min(400.0);
         let h = w * picture::H as f32 / picture::W as f32;
         if m.picture.len() == picture::BYTES {
             let key = hash ^ m.picture.iter().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(*b as u64));

@@ -84,7 +84,7 @@ feel right, or what Safari on an iPhone does; Chrome can slow the page down
 
 - The menu comes without a map behind it; the first map is loaded when a flight
   starts.
-- Graphics start on LOW. OPTIONS > VIDEO SETTINGS offers every level, but the
+- Graphics start on LOW. OPTIONS > PICTURE offers every level, but the
   higher ones need more memory than many phones give to a page.
 
 ### Bluetooth controllers

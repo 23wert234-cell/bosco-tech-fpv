@@ -7,7 +7,7 @@ use macroquad::prelude::*;
 pub const GOES_ON: &str = "THE GAME GOES ON";
 
 /// Below both kinds of pause.
-pub const SIZE: &str = "TEXT TOO SMALL OR TOO LARGE?  CTRL + / -   OR   OPTIONS > UI SIZE";
+pub const SIZE: &str = "TEXT TOO SMALL OR TOO LARGE?  CTRL + / -   OR   OPTIONS > SCREEN & TEXT";
 
 /// `paused` (everything stands) and `open` (only this screen lies over the
 /// flight), as they may be with or without a server. A server waits for nobody,

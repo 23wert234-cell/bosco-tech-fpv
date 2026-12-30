@@ -192,11 +192,11 @@ pub fn solo_turn(p: &mut net::Profile, row: usize, dir: i32) {
 /// 1 and 2, see `solo_turn`.
 pub fn hint(p: &net::Profile) -> &'static str {
     [
-        "CUT THE OTHERS' RIBBONS IN FLIGHT  ·  A/D ADJUSTS  ·  ESC BACK",
-        "TWO TEAMS, ONE BALL AS BIG AS A CAR  ·  QUADS ONLY  ·  A/D ADJUSTS  ·  ESC BACK",
-        "SCARE THE GOATS INTO YOUR OWN PEN  ·  A/D ADJUSTS  ·  ESC BACK",
-        "KEEP DRIFTING CARS IN THE PICTURE  ·  A/D ADJUSTS  ·  ESC BACK",
-        "FILM MOTOCROSS RIDERS, BEST IN THE AIR  ·  A/D ADJUSTS  ·  ESC BACK",
+        "Cut the others' ribbons in flight.",
+        "Two teams, one ball as big as a car. Quads only.",
+        "Scare the goats into your own pen.",
+        "Keep drifting cars in the picture.",
+        "Film motocross riders, best in the air.",
     ][p.place().game as usize]
 }
 

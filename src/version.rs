@@ -1,5 +1,5 @@
 //! Which version this is and what changed in it: the commit and the titles
-//! of the latest changes, put in by build.rs. Also the WHATS NEW page.
+//! of the latest changes, put in by build.rs. Also the page WHAT'S NEW.
 use macroquad::prelude::*;
 use std::sync::LazyLock;
 
@@ -109,15 +109,12 @@ fn wrap_by(s: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
     out
 }
 
-/// The box a page is drawn in, over the main menu: below the tabs if there
-/// is room, over them in a small window. With it the size of everything in
-/// it, 1 at 1280x720.
+/// The box a page is drawn in, right of the menu's entries, and the size of
+/// everything in it.
 pub fn frame(h: f32) -> (Rect, f32) {
-    let (cw, ch) = (screen_width(), screen_height());
-    let s = (cw / 1280.0).min(ch / 720.0).clamp(0.8, 1.5);
-    let (w, h) = ((760.0 * s).min(cw - 16.0), (h * s).min(ch - 48.0));
-    let y = ((ch - h) / 2.0).max(298.0).min(ch - h - 40.0).max(4.0);
-    (Rect::new(((cw - w) / 2.0).round(), y.round(), w, h), s)
+    let b = crate::pages::here().body;
+    let s = (b.w / 870.0).clamp(0.95, 1.1);
+    (Rect { h: (h * s).min(b.h), ..b }, s)
 }
 
 pub fn draw_frame(r: Rect) {
@@ -153,23 +150,22 @@ pub fn draw_changes(list: &[Change], r: Rect, s: f32, scroll: &mut usize) {
     }
 }
 
-/// The WHATS NEW page.
+/// The page WHAT'S NEW.
 pub fn draw_news(scroll: &mut usize) {
     let (r, s) = frame(crate::update_page::HEIGHT);
     let p = 20.0 * s;
     draw_frame(r);
-    draw_text("WHATS NEW", r.x + p, r.y + 34.0 * s, (26.0 * s).round(), GREEN);
+    draw_text("WHAT'S NEW", r.x + p, r.y + 34.0 * s, (26.0 * s).round(), GREEN);
     let v = format!("THIS VERSION  {}", own_label());
     let fs = (16.0 * s).round();
     let w = measure_text(&v, None, fs as u16, 1.0).width;
     draw_text(&v, r.x + r.w - p - w, r.y + 32.0 * s, fs, DIM);
-    let list = Rect::new(r.x + p, r.y + 52.0 * s, r.w - 2.0 * p, r.h - 84.0 * s);
+    let list = Rect::new(r.x + p, r.y + 52.0 * s, r.w - 2.0 * p, r.h - 66.0 * s);
     if CHANGES.is_empty() {
         draw_text("This build was made without its list of changes.", list.x, list.y + 20.0 * s, (18.0 * s).round(), TEXT);
         draw_text("It is on github.com/23wert234-cell/bosco-tech-fpv", list.x, list.y + 44.0 * s, (18.0 * s).round(), TEXT);
     }
     draw_changes(&CHANGES, list, s, scroll);
-    draw_text("W/S OR WHEEL SCROLLS  ·  ESC BACK", r.x + p, r.y + r.h - 11.0 * s, (15.0 * s).round(), Color::new(0.45, 1.0, 0.6, 0.9));
 }
 
 #[cfg(test)]

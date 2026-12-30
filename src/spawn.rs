@@ -27,6 +27,8 @@ pub struct Start {
 
 thread_local! {
     static START: Cell<Option<Start>> = const { Cell::new(None) };
+    /// the answer of `kept`
+    static SEEN: std::cell::RefCell<Option<(String, bool)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The chosen start of this flight, None: the pad.
@@ -64,6 +66,7 @@ fn load() -> Kept {
 
 /// None: from the pad again.
 pub fn keep(map: &str, s: Option<Start>) {
+    SEEN.set(None);
     let mut all = load();
     match s {
         Some(s) => all.insert(map.into(), [s.at.x, s.at.z, s.yaw]),
@@ -71,6 +74,24 @@ pub fn keep(map: &str, s: Option<Start>) {
     };
     if let Ok(t) = serde_json::to_vec(&all) {
         saves::write(FILE, t);
+    }
+}
+
+/// Is there a place for this map? (The menu asks in every frame.)
+pub fn kept(map: &str) -> bool {
+    SEEN.with_borrow_mut(|s| {
+        if s.as_ref().is_none_or(|s| s.0 != map) {
+            *s = Some((map.into(), load().contains_key(map)));
+        }
+        s.as_ref().is_some_and(|s| s.1)
+    })
+}
+
+/// BACK TO THE PAD in the options; `here`: it is the map that is flown.
+pub fn forget(map: &str, here: bool) {
+    keep(map, None);
+    if here {
+        START.set(None);
     }
 }
 

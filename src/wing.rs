@@ -18,7 +18,7 @@ const CLIMB_MAX: f32 = 35f32.to_radians();
 /// flight cameras look almost straight ahead on an aeroplane; same option
 /// steps as `CAM_TILTS`
 pub const CAM_TILTS: [f32; 6] = [0.0, 3.0, 6.0, 9.0, 12.0, 18.0];
-/// the MOTOR KV option by effect: the quad figures would be wrong here
+/// the MOTORS option by effect: the quad figures would be wrong here
 pub const KV_NAMES: [&str; 3] = ["CRUISE", "STOCK", "RACE"];
 /// no aircraft gets faster than this, whatever happens to it
 const V_MAX: f32 = 90.0;
@@ -1222,26 +1222,6 @@ pub fn build_for(class: usize, mut b: DroneBuild) -> DroneBuild {
         b.frame_style = 0;
     }
     b
-}
-
-/// Option row of the DRONES page behind a visible row.
-pub fn menu_row(class: usize, row: usize) -> usize {
-    if is_wing(class) && row >= 1 { row + 1 } else { row }
-}
-
-/// Turn the DRONES page's rows into an aeroplane's.
-pub fn menu_rows(class: usize, mut rows: Vec<String>, b: DroneBuild, tilt: usize) -> Vec<String> {
-    if !is_wing(class) {
-        return rows;
-    }
-    let eff = effective_drone_spec(DRONE_SPECS[class], build_for(class, b));
-    rows[0] = format!("AIRCRAFT        {}", DRONE_SPECS[class].name);
-    rows[2] = rows[2].replace("FRAME COLOR   ", "AIRFRAME COLOR");
-    rows[6] = format!("MOTOR           {}", KV_NAMES[b.motor_kv]);
-    rows[7] = format!("BATTERY PACK    {:.0} mAh", eff.batt_mah);
-    rows[10] = format!("CAMERA TILT     {} deg", CAM_TILTS[tilt] as i32);
-    rows.remove(1);
-    rows
 }
 
 const RECORD_TAG: &str = " (WING)";

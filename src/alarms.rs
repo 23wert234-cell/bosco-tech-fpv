@@ -1,5 +1,5 @@
 //! Cockpit alarms of the fixed-wing aircraft, in the style of Boeing or of
-//! Airbus (OPTIONS > AUDIO). Three steps: `Watch` turns the aircraft and the
+//! Airbus (OPTIONS > SOUND). Three steps: `Watch` turns the aircraft and the
 //! ground ahead into plain numbers, `Monitor` decides which one alarm is due,
 //! `Alarms` plays it. The sounds are made by tools/alarm_sounds.py.
 use super::*;
