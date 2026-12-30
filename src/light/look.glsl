@@ -49,6 +49,10 @@
     lit += vec3(1.0, 0.45, 0.10) * (LtNight * step(0.5, color.b) * 0.8 / LtExpo);
 #else
     vec3 lit = lt_shade(c, N, M, wpos, E, rough, 0.04, 1.0);
+#ifdef DOCK_WALL
+    // down in the dock hull and walls throw back the light, little of the sky does
+    lit = mix(lit, dot(lit, vec3(0.3, 0.5, 0.2)) * vec3(1.16, 0.99, 0.77), 0.35 * soaked + 0.5 * bottom);
+#endif
 #if defined(GROUND) && !defined(DRY)
     // open water shows the sky before anything else
     if (pool > 0.0) lit += lt_sky(reflect(E, N)) * (pool * (0.05 + 0.60 * pow(1.0 - max(V.y, 0.0), 4.0)));

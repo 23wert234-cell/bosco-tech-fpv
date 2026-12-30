@@ -24,6 +24,7 @@ mod ridge;
 mod lode;
 mod karst;
 mod ranch;
+mod dock;
 mod etretat;
 mod landwasser;
 mod paris;
@@ -58,8 +59,9 @@ pub const RIDGE: &str = "RidgeShell";
 pub const LODE: &str = "RedLode";
 pub const KARST: &str = "KarstTown";
 pub const RANCH: &str = "PrairieRanch";
+pub const DOCK: &str = "DryDock";
 pub const ODER: &str = "OderPowerhouse";
-pub const WORLDS: [&str; 21] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, SANTA_MONICA, PALOS_VERDES, ALPINE, ARENA, COVE, WADI, FROST, FORGE, KILN, RIDGE, LODE, KARST, RANCH];
+pub const WORLDS: [&str; 22] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, SANTA_MONICA, PALOS_VERDES, ALPINE, ARENA, COVE, WADI, FROST, FORGE, KILN, RIDGE, LODE, KARST, RANCH, DOCK];
 
 /// The map somebody made with the editor (`custom::set`).
 pub const CUSTOM: &str = "Custom";
@@ -85,6 +87,7 @@ pub fn modern(world: &str) -> Option<(&'static str, &'static look::Style)> {
         LODE => Some((LODE, &look::LODES)),
         KARST => Some((KARST, &look::KARSTS)),
         RANCH => Some((RANCH, &look::RANCHES)),
+        DOCK => Some((DOCK, &look::DOCKS)),
         _ => None,
     }
 }
@@ -1355,6 +1358,7 @@ pub fn plan(world: &str) -> Plan {
         18 => lode::plan(),
         19 => karst::plan(),
         20 => ranch::plan(),
+        21 => dock::plan(),
         _ => custom::plan(),
     }
 }
@@ -2319,7 +2323,7 @@ pub fn in_stream(at: Vec3) -> bool {
 /// Open sea around the map.
 pub fn outer_water() -> Vec<Mesh> {
     with(|p| {
-        let Some(l) = p.plan.water.first().filter(|_| matches!(name_of(p.kind), ETRETAT | PALOS_VERDES | COVE | CUSTOM)) else { return Vec::new() };
+        let Some(l) = p.plan.water.first().filter(|_| matches!(name_of(p.kind), ETRETAT | PALOS_VERDES | COVE | DOCK | CUSTOM)) else { return Vec::new() };
         let (half, y) = (p.plan.half, l.0.y + l.1.y * 0.5);
         let far = 4950.0;
         let mut m = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
@@ -2494,6 +2498,7 @@ fn courses(world: &str) -> &'static [Course] {
         LODE => lode::COURSES,
         KARST => karst::COURSES,
         RANCH => ranch::COURSES,
+        DOCK => dock::COURSES,
         PARIS => &[("Paris_TowerDive", paris::DIVE), ("Paris_SeineBridges", paris::SEINE), ("Paris_ChampDeMars", paris::MARS), ("Paris_Rooftops", paris::ROOFS)],
         _ => &[],
     }
@@ -2515,6 +2520,7 @@ pub fn routes(world: &str, g: &dyn Fn(f32, f32) -> f32) -> Option<(Vec<route::Ro
         LODE => Some(lode::routes(g)),
         KARST => Some(karst::routes(g)),
         RANCH => Some(ranch::routes(g)),
+        DOCK => Some(dock::routes(g)),
         _ => None,
     }
 }
@@ -2564,6 +2570,7 @@ pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
         LODE => ([0.30, 0.52, 0.84], [0.52, 0.42, 0.32], [0.50, 0.38, 0.33]),
         KARST => ([0.31, 0.54, 0.83], [0.44, 0.55, 0.34], [0.58, 0.58, 0.55]),
         RANCH => ([0.29, 0.52, 0.86], [0.62, 0.55, 0.38], [0.62, 0.57, 0.47]),
+        DOCK => ([0.30, 0.50, 0.80], [0.60, 0.58, 0.54], [0.60, 0.60, 0.58]),
         PARIS => ([0.34, 0.54, 0.84], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
         PALOS_VERDES => ([0.27, 0.51, 0.86], [0.44, 0.56, 0.32], [0.72, 0.62, 0.46]),
         SANTA_MONICA => ([0.28, 0.52, 0.86], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
@@ -2608,6 +2615,7 @@ pub fn sun(world: &str) -> Option<Vec3> {
         LODE => (39.0, 0.94, 0.34),
         KARST => (46.0, 0.85, 0.53),
         RANCH => (36.0, -0.62, 0.78),
+        DOCK => (38.0, 0.55, 0.62),
         // afternoon, from beyond the left bank
         PARIS => (42.0, -0.74, 0.62),
         CUSTOM => (42.0, -0.66, 0.60),
@@ -2640,6 +2648,7 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         LODE => Some((400.0, 6600.0)),
         KARST => Some((360.0, 5600.0)),
         RANCH => Some((440.0, 7600.0)),
+        DOCK => Some((420.0, 6800.0)),
         _ => None,
     }
 }
@@ -4253,7 +4262,7 @@ mod tests {
             }
             let (_, t, marks, pad, yaw) = enter(w);
             set_active_pad(pad, yaw);
-            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS || w == PALOS_VERDES || w == ALPINE || w == COVE || w == WADI || w == FORGE { 1 } else if w == LODE { 2 } else if w == KARST { 3 } else if w == RANCH { 1 } else if w == RUDERSDORF { 3 } else if w == ODER { 8 } else if w == ARENA { 9 } else { 0 });
+            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS || w == PALOS_VERDES || w == ALPINE || w == COVE || w == WADI || w == FORGE { 1 } else if w == LODE { 2 } else if w == KARST || w == DOCK { 3 } else if w == RANCH { 1 } else if w == RUDERSDORF { 3 } else if w == ODER { 8 } else if w == ARENA { 9 } else { 0 });
             assert_eq!(water_rects(&marks).len(), marks.len(), "{w}: too little blue to count as water");
             assert!(t.h.iter().all(|h| h.is_finite()));
             let p = ACTIVE.with(|a| a.borrow().clone()).unwrap();
@@ -4498,6 +4507,7 @@ mod tests {
                 LODE => lode::probes(),
                 KARST => karst::probes(),
                 RANCH => ranch::probes(),
+                DOCK => dock::probes(),
                 _ => campus::probes(),
             };
             for (a, b) in open {
@@ -4533,6 +4543,11 @@ mod tests {
                 (y - z).abs() > 0.42 * loose * a.distance(b)
                     || (p.height(a.x + 1.5, a.y) - p.height(a.x - 1.5, a.y)).hypot(p.height(a.x, a.y + 1.5) - p.height(a.x, a.y - 1.5)) > 1.3 * loose
                     || p.blocks(q + Vec3::Y * 6.0, q + Vec3::Y * 1.9, 1.8, 0.0)
+                    // (boulders between those points)
+                    || WORLDS[p.kind] == DOCK && (0..40).any(|i| {
+                        let m = a.lerp(b, (i / 4) as f32 * 0.1);
+                        p.is_solid(Vec3::new(m.x, p.height(m.x, m.y) + 0.8 + 0.3 * (i % 4) as f32, m.y))
+                    })
                     || p.streams(q + Vec3::Y * 0.1)
                     || (p.floor(q + Vec3::Y * 1.5) - y).abs() > 0.3
                     || (p.kind == 1 && y < 3.0)
@@ -4540,7 +4555,7 @@ mod tests {
                     || (p.kind == 5 && (y < 0.3 || p.plan.shape.dust(a.x, a.y).is_none_or(|d| d < 0.08) || a.distance(vec2(0.0, -150.0)) < 95.0))
                     // (not through halls: only a few points of a round are looked at)
                     || ((p.kind == 3 || WORLDS[p.kind] == COVE) && (y < 1.0 || p.tris.hit(q + Vec3::Y * 1.2, Vec3::new(b.x, z + 1.2, b.y)).is_some() || p.tris.below(a.x, a.y, 1e6, true).is_some_and(|t| t > y + 0.5)))
-                    || (WORLDS[p.kind] == FORGE || WORLDS[p.kind] == KILN || WORLDS[p.kind] == RIDGE || WORLDS[p.kind] == LODE || WORLDS[p.kind] == KARST || WORLDS[p.kind] == RANCH) && (p.tris.hit(q + Vec3::Y * 1.2, Vec3::new(b.x, z + 1.2, b.y)).is_some() || p.tris.below(a.x, a.y, 1e6, true).is_some_and(|t| t > y + 0.5))
+                    || (WORLDS[p.kind] == FORGE || WORLDS[p.kind] == KILN || WORLDS[p.kind] == RIDGE || WORLDS[p.kind] == LODE || WORLDS[p.kind] == KARST || WORLDS[p.kind] == RANCH || WORLDS[p.kind] == DOCK) && (WORLDS[p.kind] == DOCK && y < 1.0 || p.tris.hit(q + Vec3::Y * 1.2, Vec3::new(b.x, z + 1.2, b.y)).is_some() || p.tris.below(a.x, a.y, 1e6, true).is_some_and(|t| t > y + 0.5))
                     || trees && p.plan.trees.iter().any(|t| vec2(t.0.x, t.0.z).distance(a) < t.1 * 0.7 + 1.0)
             })
         })
@@ -4555,7 +4570,7 @@ mod tests {
                 out += "    &[],\n";
                 return;
             }
-            let (pad, mut seed, mut done) = (active_pad().0, 7i32, Vec::<(Vec2, f32)>::new());
+            let (pad, mut seed, mut done) = (active_pad().0, if w == DOCK { 1_000_007 } else { 7i32 }, Vec::<(Vec2, f32)>::new());
             let mut rnd = || {
                 seed += 1;
                 hash3(seed, 5, 9)
@@ -4593,11 +4608,11 @@ mod tests {
             }
             let mut terr = Terrain { h: p.ground.clone() };
             let mut l = spawn_kamikaze_targets(active_pad().0, &terr, 5);
-            let wet = |q: Vec3| p.streams(q) || p.kind == 1 && q.y < 1.0 || p.kind == 3 && q.y < -0.5 || p.kind == 5 && q.y < -5.0 || w == COVE && q.y < 0.3;
+            let wet = |q: Vec3| p.streams(q) || p.kind == 1 && q.y < 1.0 || p.kind == 3 && q.y < -0.5 || p.kind == 5 && q.y < -5.0 || (w == COVE || w == DOCK) && q.y < 0.3;
             for _ in 0..600 {
                 step_kamikaze_targets(&mut l, &terr, 0.1);
                 for t in &l {
-                    assert!(!solid::is_solid(t.pos + Vec3::Y) && !wet(t.pos), "{w}: {:?} at {:.0}", t.kind, t.pos);
+                    assert!(!solid::is_solid(t.pos + Vec3::Y) && !wet(t.pos), "{w}: {:?} at {:.2}, height {} under {} solid {} grid {} round {} {}", t.kind, t.pos, p.height(t.pos.x, t.pos.z), terr.under(t.pos + Vec3::Y * 0.5), solid::is_solid(t.pos + Vec3::Y), p.grid(t.pos.x, t.pos.z), t.center, t.rx);
                     assert!((t.pos.y - terr.under(t.pos + Vec3::Y * 0.5)).abs() < 2.5, "{w}: {:?} hangs at {:.2}, height {} floor {} solid {} rock {}", t.kind, t.pos, p.height(t.pos.x, t.pos.z), p.floor(t.pos), p.is_solid(t.pos + Vec3::Y * 0.5), p.is_rock(t.pos.x, t.pos.z));
                 }
             }
