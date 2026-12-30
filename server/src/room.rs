@@ -796,7 +796,7 @@ impl Room {
         match self.mode {
             _ if self.people() == 0 => {}
             MINI => self.count_votes(now),
-            0..=2 if self.vote.recount(self.people()) => self.change_map(now),
+            0..=3 if self.vote.recount(self.people()) => self.change_map(now),
             _ => {}
         }
     }
