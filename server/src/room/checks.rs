@@ -458,6 +458,31 @@ mod tests {
         assert_eq!((points(&r), r.s.w.faults(2, r.c[0].id)), (6, [0; FAULTS.len()]));
     }
 
+    /// Freestyle: a flight may start anywhere on the map (PLACE TO START), and
+    /// go there from anywhere without a crash.
+    #[test]
+    fn freestyle_starts_anywhere() {
+        let mut s = Sim::new(1);
+        s.w = World::new(1).on_map("OldForge").with_check(Check::On, maps::data);
+        let c = [s.join(1), s.join(2)];
+        let mut r = Ring { s, c: c.into(), at: vec![[0.0, 30.0, 0.0], [5.0, 30.0, 0.0]] };
+        r.wait(5_000);
+        for (i, far) in [[480.0, 90.0, -470.0], [-490.0, 60.0, 300.0], [0.0, 30.0, 0.0]].into_iter().enumerate() {
+            r.at[0] = far;
+            r.pose(0, i as u8 + 1, [0.0; 3]);
+            r.c[1].got();
+            r.wait(1_000);
+            let seen = r.c[1].got().into_iter().filter_map(|m| match m {
+                S2C::States { list, .. } => list.into_iter().find(|l| l.0 == r.c[0].id).map(|l| l.1.pos),
+                _ => None,
+            });
+            let last = seen.last().expect("the others see it");
+            assert!(solid::dist(last, far) < 0.1, "it is at {far:?}, seen at {last:?}");
+        }
+        assert_eq!(r.s.w.faults(1, r.c[0].id), [0; FAULTS.len()]);
+        assert!(!r.s.w.rooms[1].is_held(r.c[0].id, r.s.now));
+    }
+
     #[test]
     fn maps_come_and_go_and_may_be_unknown() {
         let (a, b) = places(true);

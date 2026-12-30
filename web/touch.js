@@ -373,8 +373,7 @@ function draw_menu() {
         if (was && page_key.startsWith("menu|")) scroll_of[page_key.split("|")[1]] = was.scrollTop;
         page_key = key;
         const extra = m.sub === 9 ? [btn("TOUCH STICKS", touch_settings, ".row"), btn("BLUETOOTH CONTROLLER", pad_help, ".row")] : [];
-        const rows = h("div.rows" + (m.sub === 1 ? ".maps" : ""), null, extra, m.rows.map(menu_row),
-            m.id === 100 && btn("GHOSTS", () => tap("do ghosts"), ".row"));
+        const rows = h("div.rows" + (m.sub === 1 ? ".maps" : ""), null, extra, m.rows.map(menu_row));
         rows.dataset.extra = extra.length;
         const back = m.sub > 0 ? btn("\u2039 Back", () => tap("", "Escape"), ".back")
             : m.live ? btn(m.paused ? "\u2039 Pause" : "\u2039 Flight", () => tap("", "Escape"), ".back") : h("b.brand", null, "BOSCO ", h("span", null, "TECH"), " FPV");
@@ -486,7 +485,7 @@ const SHEETS = {
         const votes = p.vote && h("div.votes");
         if (votes) show_votes(votes, p.vote);
         return h("div.sheet", null, h("h1", null, p.live ? "Pause" : "Paused"), p.live && h("p.goes_on", null, "THE GAME GOES ON"),
-            key_btn("Resume", "Escape", ".main"), !p.mp && key_btn("Restart", "KeyR"), key_btn("Options", "KeyO"),
+            key_btn("Resume", "Escape", ".main"), !p.mp && key_btn("Restart", "KeyR"), p.start && key_btn("Place to start", "KeyP"), key_btn("Options", "KeyO"),
             btn("Touch sticks", touch_settings), btn("Bluetooth controller", pad_help), key_btn(p.live ? "Leave" : "Quit to menu", "KeyQ"),
             votes && h("h2", null, p.vote.title || "Vote for the next map"), votes);
     },

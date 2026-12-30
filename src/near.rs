@@ -42,7 +42,7 @@ impl Near {
     /// the spot for the pad on the ground can be inside it or underneath, with
     /// no way out. A quad waiting there is put on top.
     pub fn seat(&self, d: &mut Drone) {
-        let pad = active_pad().0;
+        let pad = spawn::home().0;
         if is_wing(d.class) || !(d.on_pad || d.ev_respawn) || (d.pos.x - pad.x).hypot(d.pos.z - pad.z) > 2.0 {
             return;
         }

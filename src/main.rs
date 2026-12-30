@@ -61,6 +61,7 @@ mod pvp;
 mod saves;
 mod scale;
 mod sentry;
+mod spawn;
 mod touch;
 #[cfg(not(target_arch = "wasm32"))]
 mod tour;
@@ -1458,6 +1459,18 @@ const UI_SIZE: usize = 6;
 const OSD_SIZE: usize = 7;
 
 /// keep the selected row on screen in long submenu lists
+/// ESC on one of the pages with small numbers: a course list leads back to its
+/// maps, every other page to the main menu.
+fn page_before(sub: usize) -> usize {
+    if sub == 2 { 1 } else { 0 }
+}
+
+/// Panel beside the garage's rows: left, top, width, and height of the picture
+/// in it and of all.
+fn garage_panel(sw: f32) -> (f32, f32, f32, f32, f32) {
+    (sw / 2.0 + 20.0, 305.0, 440.0, 330.0, 330.0 + 72.0)
+}
+
 fn menu_window(sel: usize, len: usize) -> usize {
     sel.saturating_sub(4).min(len.saturating_sub(9))
 }
@@ -2772,6 +2785,12 @@ fn default_true() -> bool {
 fn pause_options_rect(sw: f32, sh: f32) -> (f32, f32, f32, f32) {
     let (w, h) = (220.0, 44.0);
     ((sw - w) / 2.0, sh / 2.0 + 64.0, w, h)
+}
+
+/// PLACE TO START, below it
+fn pause_start_rect(sw: f32, sh: f32) -> (f32, f32, f32, f32) {
+    let (x, y, w, h) = pause_options_rect(sw, sh);
+    (x, y + h + 10.0, w, h)
 }
 
 /// Course target profile (issue #93): the pace the course was designed
@@ -5423,7 +5442,11 @@ fn blows(mut hits: [Option<(Vec3, Vec3, f32)>; 4]) -> [Option<(Vec3, Vec3, f32)>
 /// dips on others.
 fn place_on_pad(d: &mut Drone, terr: &Terrain) {
     let (pad, yaw) = active_pad();
-    if pad == Vec3::ZERO && yaw == 0.0 {
+    if let Some(s) = spawn::chosen() {
+        // (which may be a roof)
+        d.pos = s.at + Vec3::Y * 0.06;
+        d.rot = orient(s.yaw, 0.0, 0.0);
+    } else if pad == Vec3::ZERO && yaw == 0.0 {
         d.pos = Vec3::new(0.0, terr.height(0.0, 0.0) + 0.06, 0.0);
         d.rot = Quat::IDENTITY;
     } else {
@@ -13759,11 +13782,13 @@ async fn main() {
         &[
             "QUICK RACE",
             "FREESTYLE",
+            "PLACE TO START",
             "DOGFIGHT",
             "MINI GAMES",
             "CHALLENGE",
             "SELECT MAP",
             "CUSTOM GAMES",
+            "GHOSTS",
             "QUIT",
         ],
         &[
@@ -14031,6 +14056,13 @@ async fn main() {
             .collect()
     };
     let mut list_free = std::env::var("TRYP_FREE").is_ok();
+    // the map is picked for its place to start; and that page itself
+    let mut list_pick = false;
+    let mut picker: Option<spawn::Pick> = None;
+    let mut pick_next = std::env::var("TRYP_PICK").is_ok();
+    let mut from_pick = false;
+    // under which name the place to start is kept; None: it is the pad
+    let mut start_key: Option<String> = None;
     // race entry points stay on the racing side of the split
     let race_world = |s: &mut usize| {
         if is_free(&worlds[*s].world) && !races_too(&worlds[*s].world) {
@@ -14391,6 +14423,7 @@ async fn main() {
         // the overlay sees the stick move the way their hands move it
         last_thr = thr;
         let raw_pit = pit;
+        let (stick_go, stick_turn) = (vec2(rol, pit), yw);
         // the keyboard's reduced deflection suits a quad's rates; surfaces
         // and bank angles need the whole travel
         if is_wing(set_drone_class) && !PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed) {
@@ -14814,7 +14847,7 @@ async fn main() {
                 eprintln!("rth: cancelled");
             } else {
                 drone.acro = false;
-                let (pad_home, _) = active_pad();
+                let (pad_home, _) = spawn::home();
                 let home = Vec3::new(pad_home.x, terrain.height(pad_home.x, pad_home.z).max(pad_home.y), pad_home.z);
                 let gy = terrain.floor(drone.pos).max(0.0);
                 let (next, cmd) = if is_wing(set_drone_class) {
@@ -15138,9 +15171,6 @@ async fn main() {
             if let Some(t) = touch::tab() {
                 (menu_tab, menu_sub, menu_sel) = (t.min(MENU_TABS.len() - 1), 0, 0);
             }
-            if touch::did("ghosts") {
-                (menu_sub, menu_sel) = (4, 0);
-            }
             if let Some(i) = touch::row() {
                 (menu_sel, ed_cur) = if menu_sub == 5 { (0, i.min(ed_shapes.len().saturating_sub(1))) } else { (i, ed_cur) };
             }
@@ -15282,11 +15312,8 @@ async fn main() {
                     menu_sel = 6;
                 } else if (loadout::MENU..=loadout::KAMIKAZE).contains(&menu_sub) {
                     (menu_sub, menu_sel) = hangar.leave(menu_sub);
-                } else if menu_sub >= 7 || menu_sub == 3 || touch::on() && matches!(menu_sub, 4 | 5) {
-                    menu_sub = 0;
-                    menu_sel = 0;
                 } else if menu_sub > 0 {
-                    menu_sub -= 1;
+                    menu_sub = page_before(menu_sub);
                     menu_sel = 0;
                 } else if menu_from_race {
                     // back to the race that is still live behind the menu
@@ -15671,7 +15698,7 @@ async fn main() {
                         };
                         menu_sel = if row == "UI SIZE" { UI_SIZE } else { 0 };
                     } else if row == "SELECT MAP" {
-                        list_free = false;
+                        (list_free, list_pick) = (false, false);
                         menu_sub = 1;
                         menu_world = sel_world;
                         menu_sel = 0;
@@ -15704,7 +15731,8 @@ async fn main() {
                                 shelf.open(1);
                                 (menu_sub, menu_sel) = (shelf::MAPS, shelf.first());
                             }
-                            "FREESTYLE" => {
+                            "FREESTYLE" | "PLACE TO START" => {
+                                list_pick = row == "PLACE TO START";
                                 // freestyle side of the split: the spot
                                 // maps and real locations only
                                 list_free = true;
@@ -15714,6 +15742,10 @@ async fn main() {
                                     .unwrap_or(0);
                                 menu_sel = 0;
                                 menu_sub = 1;
+                            }
+                            "GHOSTS" => {
+                                menu_sub = 4;
+                                menu_sel = 0;
                             }
                             "DOGFIGHT" => {
                                 menu_sub = 15;
@@ -15810,6 +15842,7 @@ async fn main() {
                             own_map = Some((wi, 0));
                             race_mode = 1;
                             start_race = true;
+                            pick_next = list_pick;
                         } else {
                             menu_world = wi;
                             menu_sel = 0;
@@ -16148,6 +16181,17 @@ async fn main() {
                         &gates,
                     );
                 }
+                picker = None;
+                start_key = if shelf.building() || shelf.testing() || !spawn::allowed(race_mode, mp_client.as_ref().map(|_| mp_mode)) {
+                    None
+                } else {
+                    Some(shelf.flight.as_ref().map_or(w.world.clone(), |f| format!("custom/{}", f.map.name)))
+                };
+                spawn::enter(start_key.as_deref(), set_drone_class, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles });
+                if std::mem::take(&mut pick_next) && start_key.is_some() {
+                    picker = Some(spawn::Pick::new(pretty_world(&w.world), None));
+                    paused = true;
+                }
                 // the pad sits on the ground in every world, not at y = 0
                 place_on_pad_mp(
                     &mut drone,
@@ -16208,6 +16252,7 @@ async fn main() {
             let acro = drone.acro;
             drone = Drone::new();
             drone.acro = acro;
+            spawn::enter(start_key.as_deref(), set_drone_class, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles });
             place_on_pad_mp(&mut drone, &terrain, mp_client.as_ref().map_or(0, |m| m.seat()), mp_mode, mp_client.is_some());
             if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 3) {
                 pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, false);
@@ -16226,7 +16271,7 @@ async fn main() {
         }
         drone.class = set_drone_class;
         // (nor is a key that was just bound to something)
-        let typing = typing || bind_captured;
+        let typing = typing || bind_captured || picker.is_some();
         if (!typing && is_key_pressed(KeyCode::C)) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.camera)) { fpv = !fpv; }
         if (!typing && is_key_pressed(KeyCode::V)) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.acro_mode)) { drone.acro = !drone.acro; }
         if !typing && is_key_pressed(KeyCode::B) {
@@ -16243,6 +16288,7 @@ async fn main() {
         if !menu
             && !spectate
             && !menu_was
+            && picker.is_none()
             && (is_key_pressed(KeyCode::Escape)
                 || {
                     let pb = key_from_code(binds.pause);
@@ -16268,10 +16314,17 @@ async fn main() {
         }
         (paused, overlay) = pause::settle(paused, overlay, mp_client.as_ref().is_some_and(|m| !m.is_solo()));
         let mut vote_click = None;
-        if overlay && !menu && cal_phase == 0 && !is_key_down(KeyCode::Tab) {
+        if menu || cal_phase > 0 || !(paused || overlay) {
+            picker = None;
+        }
+        let mut to_pick = !overlay && paused && !menu && picker.is_none() && (is_key_pressed(KeyCode::P) || {
+            let (x, y, w, h) = pause_start_rect(screen_width(), screen_height());
+            is_mouse_button_pressed(MouseButton::Left) && !touch::on() && Rect::new(x, y, w, h).contains(mouse_position().into())
+        });
+        if overlay && !menu && picker.is_none() && cal_phase == 0 && !is_key_down(KeyCode::Tab) {
             let n = pause::ballots(&mp_client.as_ref().and_then(|m| m.vote_for_page()));
             let click = is_mouse_button_pressed(MouseButton::Left) && !touch::on();
-            let hit = pause::place(screen_width(), screen_height(), n).at(mouse_position().into()).filter(|_| click);
+            let hit = pause::place(screen_width(), screen_height(), n, start_key.is_some()).at(mouse_position().into()).filter(|_| click);
             let leave_row = MENU_TAB_ITEMS[2].iter().filter(|s| shown_row(s)).position(|s| *s == "LEAVE SERVER").unwrap_or(0);
             let page = match hit {
                 Some(pause::Hit::Resume) => {
@@ -16282,8 +16335,16 @@ async fn main() {
                     vote_click = Some(i);
                     None
                 }
+                Some(pause::Hit::Start) => {
+                    to_pick = true;
+                    None
+                }
                 Some(pause::Hit::Options) => Some((4, 0)),
                 Some(pause::Hit::Leave) => Some((2, leave_row)),
+                None if is_key_pressed(KeyCode::P) => {
+                    to_pick = true;
+                    None
+                }
                 None if is_key_pressed(KeyCode::O) => Some((4, 0)),
                 None if is_key_pressed(KeyCode::Q) => Some((2, leave_row)),
                 None => None,
@@ -16293,6 +16354,11 @@ async fn main() {
                 (menu_tab, menu_sub, menu_sel) = (tab, 0, sel);
                 eprintln!("menu: opened from the pause screen");
             }
+        }
+        if to_pick && start_key.is_some() {
+            let name = shelf.flight.as_ref().map_or(pretty_world(&cur_pal.world), |f| f.map.name.clone());
+            picker = Some(spawn::Pick::new(name, Some((drone.pos, drone.yaw()))));
+            eprintln!("start: the map is open");
         }
         if shelf.testing() && !menu && (is_key_pressed(KeyCode::F5) || drone.finished && is_key_pressed(KeyCode::Q)) {
             shelf.resume();
@@ -16315,7 +16381,7 @@ async fn main() {
         }
         // the world stands still while a map is built
         #[cfg(target_arch = "wasm32")]
-        platform::building(shelf.building() && !menu);
+        platform::building((shelf.building() || picker.is_some()) && !menu);
         if shelf.building() && !menu {
             if !photo {
                 drone.finished = false;
@@ -16373,7 +16439,7 @@ async fn main() {
             spec_chase = !spec_chase;
             eprintln!("spectate: {}", if spec_chase { "chase" } else { "orbit" });
         }
-        if paused && is_key_pressed(KeyCode::Q) {
+        if paused && picker.is_none() && is_key_pressed(KeyCode::Q) {
             // leave the pause for the menu overlay but STAY paused: the
             // user expects the pause to hold through the menu (the drone
             // must not fly around behind it). Starting a race or ESCing
@@ -16388,7 +16454,7 @@ async fn main() {
         // issue #104: the pause overlay's OPTIONS row (click or O) opens
         // the OPTIONS tab while the pause holds; ESC back out of the menu
         // lands on the pause overlay again because paused never dropped
-        if paused && !menu && (is_key_pressed(KeyCode::O) || {
+        if paused && !menu && picker.is_none() && !to_pick && (is_key_pressed(KeyCode::O) || {
             let (rx, ry, rw, rh) = pause_options_rect(screen_width(), screen_height());
             let (mx, my) = mouse_position();
             is_mouse_button_pressed(MouseButton::Left)
@@ -16407,17 +16473,25 @@ async fn main() {
         if mp_notice_t > 0.0 {
             mp_notice_t = (mp_notice_t - dt).max(0.0);
         }
+        let picked = std::mem::take(&mut from_pick);
         if mp_reset
+            || picked
             || (is_key_pressed(KeyCode::R) && !typing || pad_btn_pressed(pad_pressed_mask, pad_binds.restart) && !(paused && touch::device()))
                 && !menu
                 && (mp_reset || !overlay)
                 && cal_phase == 0
         {
-            if mp_reset || mp_restart_allowed(mp_client.is_some()) {
+            if mp_reset || picked || mp_restart_allowed(mp_client.is_some()) {
+                let acro = drone.acro;
                 drone = Drone::new();
+                if picked {
+                    (drone.class, drone.acro) = (set_drone_class, acro);
+                }
                 place_on_pad(&mut drone, &terrain);
-                for o in obstacles.iter_mut() {
-                    o.restore();
+                if mp_reset || mp_client.is_none() {
+                    for o in obstacles.iter_mut() {
+                        o.restore();
+                    }
                 }
                 if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 3) {
                     pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, true);
@@ -17884,6 +17958,12 @@ async fn main() {
                 eprintln!("spectate: spec_camera None at t={:.2} n={}", spec_t, sg.s.len());
             }
         }
+        if let Some(p) = picker.as_mut() {
+            let radio = CAL.lock().unwrap().as_ref().is_some_and(|c| c.kind == 1);
+            let held = if radio { 0 } else { pad_btns_now };
+            let pad = PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed).then_some(spawn::Pad { go: stick_go, turn: stick_turn, held, pressed: held & pad_pressed_mask });
+            p.step(&wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, set_drone_class, &mut cam, dt, pad);
+        }
         // issue #121: render the 3D scene offscreen at the chosen scale
         let rs_idx = rscale_env.unwrap_or(set_rscale).min(RENDER_SCALES.len() - 1);
         let win = scale::window_size();
@@ -17900,7 +17980,7 @@ async fn main() {
             None => {
                 // the VTX post-process needs an offscreen scene even at
                 // native scale, so build one here when it is on
-                if set_vtx && !menu && !shelf.building() {
+                if set_vtx && !menu && !shelf.building() && picker.is_none() {
                     let (w, h) = (win.x.round() as u32, win.y.round() as u32);
                     if scene_rt.as_ref().map(|r| (r.1, r.2)) != Some((w, h)) {
                         let rt = render_target_ex(
@@ -17983,7 +18063,7 @@ async fn main() {
         // the sun; before the world so terrain occludes them
         {
             let cfwd = (cam.target - cam.position).normalize();
-            if !voxel::active() {
+            if !voxel::active() && picker.is_none() {
                 billboards.push(build_clouds(
                     cam.position,
                     cfwd,
@@ -18051,8 +18131,10 @@ async fn main() {
             horizon_key = (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze);
         }
         // ---- light.rs: the pictures the light needs, then this frame's values ----
-        let vdist_mult = [0.68f32, 1.0, 1.35, 1.75][set_vdist];
-        let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult);
+        // (the map from above is looked at from far away, without haze)
+        let vdist_mult = [0.68f32, 1.0, 1.35, 1.75][set_vdist] * picker.as_ref().map_or(1.0, |p| p.sight());
+        let clear = if picker.is_some() { 20.0 } else { 1.0 };
+        let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult) * clear;
         // under water you see a few metres of murk
         let murky = nature::in_water(&water, cam.position);
         let (haze, fog_range) = if murky { nature::murk(set_night) } else { (Vec3::from(cur_pal.haze), fog_range) };
@@ -18225,7 +18307,9 @@ async fn main() {
                 draw_mesh(&sky_dome);
                 draw_mesh(&build_sun(cam.position, &cur_pal));
             }
-            if voxel::active() {
+            if voxel::active() && picker.is_some() {
+                // (its clouds would lie over the map)
+            } else if voxel::active() {
                 let drift = cloud_drift(sky_clock, WIND_PRESET_MULT[wind_preset]);
                 let gl = unsafe { get_internal_gl() }.quad_gl;
                 gl.push_model_matrix(Mat4::from_translation(voxel::cloud_offset(cam.position, drift)));
@@ -18723,8 +18807,7 @@ async fn main() {
         }
         // FPV pilot standing with radio controller + goggles at the signal origin
         {
-            let (pad, pad_yaw) = active_pad();
-            let (ppos, pyaw) = pilot_station(pad, pad_yaw, &terrain);
+            let (ppos, pyaw) = spawn::pilot(&terrain);
             let m_pilot = Mat4::from_translation(ppos) * Mat4::from_rotation_y(pyaw);
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m_pilot);
             pilot_mesh.draw();
@@ -19180,13 +19263,12 @@ async fn main() {
         // ---- analog VTX post-process (issue #22 v2): must draw BEFORE any
         // deferred 2D HUD/overlay quads so macroquad's 2D batcher never
         // overwrites the VTX blit with an unfiltered rt.texture draw ----
-        if set_vtx && !menu && !shelf.building() {
+        if set_vtx && !menu && !shelf.building() && picker.is_none() {
             if let Some((rt, w, h)) = scene_rt.as_ref() {
                 let (w, h) = (*w, *h);
                 let scene_id = rt.texture.raw_miniquad_id();
                 let gt = get_time() as f32;
-                let (pad, pad_yaw) = active_pad();
-                let sig_origin = pilot_station(pad, pad_yaw, &terrain).0;
+                let sig_origin = spawn::pilot(&terrain).0;
                 let dist = (drone.pos - sig_origin).length();
                 let flick = 0.5 + 0.5 * (gt * 2.7).sin() * (gt * 7.3).sin();
                 let sig = (1.0 - dist / 1400.0).clamp(0.08, 1.0) * (0.82 + 0.18 * flick);
@@ -19256,7 +19338,26 @@ async fn main() {
         if let Some(f) = map_pic.take_if(|_| frame == if games.site().is_some() { 900 } else { 20 }) {
             maps::shoot(f);
         }
-        if photo {
+        if let Some(p) = picker.as_mut() {
+            scale::ui();
+            let act = p.draw(&wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, set_drone_class);
+            if let (Some(s), true) = (&ui_click, p.clicked()) {
+                macroquad::audio::play_sound(s, macroquad::audio::PlaySoundParams { looped: false, volume: 0.6 * mv });
+            }
+            if act == spawn::Act::Fly {
+                if let Some(k) = &start_key {
+                    spawn::keep(k, p.result());
+                }
+                spawn::enter(start_key.as_deref(), set_drone_class, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles });
+                from_pick = true;
+                overlay = false;
+            }
+            if act != spawn::Act::None {
+                // before a flight there is no pause to go back to
+                paused &= !p.before && act == spawn::Act::Close;
+                picker = None;
+            }
+        } else if photo {
             if photo_flash > 0.0 {
                 draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(1.0, 1.0, 1.0, photo_flash * 0.8));
                 photo_flash = (photo_flash - dt * 3.0).max(0.0);
@@ -19294,7 +19395,7 @@ async fn main() {
             );
             }
         }
-        if !photo {
+        if !photo && picker.is_none() {
         // (what is part of the picture has its own size)
 
         // ---- sun glare (issue #81): screen-space halo + ghost dots ----
@@ -19531,8 +19632,7 @@ async fn main() {
         scale::osd();
         let (sw, sh) = (screen_width(), screen_height());
         let in_osd_edit = menu && menu_sub == 14;
-        let (pad_home, pad_home_yaw) = active_pad();
-        let pilot_home = pilot_station(pad_home, pad_home_yaw, &terrain).0;
+        let pilot_home = spawn::pilot(&terrain).0;
         let home_delta = pilot_home - drone.pos;
         let home_dist = Vec2::new(home_delta.x, home_delta.z).length();
         let mut home_rel = if home_dist > 1.0 {
@@ -19922,7 +20022,7 @@ async fn main() {
         }
         // RTH status (issue #92), blinking amber under the compass
         if rth != Rth::Off && (get_time() * 2.0) as i64 % 2 == 0 {
-            let to = drone.pos - active_pad().0;
+            let to = drone.pos - spawn::home().0;
             let home_d = to.x.hypot(to.z);
             let txt = match rth {
                 Rth::Climb => "RTH  CLIMB".to_string(),
@@ -20579,9 +20679,9 @@ async fn main() {
                 explosions.draw_preview(cw / 2.0 + 250.0, 306.0);
             }
             if in_drone_gar {
-                let (px, py, pw, ph) = (cw / 2.0 + 20.0, 305.0, 440.0, 330.0);
-                draw_rectangle(px, py, pw, ph + 86.0, Color::new(0.06, 0.08, 0.11, 0.95));
-                draw_rectangle_lines(px, py, pw, ph + 86.0, 1.5, Color::new(0.45, 1.0, 0.6, 0.55));
+                let (px, py, pw, ph, all) = garage_panel(cw);
+                draw_rectangle(px, py, pw, all, Color::new(0.06, 0.08, 0.11, 0.95));
+                draw_rectangle_lines(px, py, pw, all, 1.5, Color::new(0.45, 1.0, 0.6, 0.55));
                 if let Some(rt) = &preview_rt {
                     draw_texture_ex(
                         &rt.texture,
@@ -20708,6 +20808,8 @@ async fn main() {
             if menu_tab == 4 && menu_sub == 0 {
                 draw_text("Enter or click opens a category · W/S picks row · A/D switches tab",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
+            } else if (menu_tab, menu_sub) == (4, 10) {
+                // (its own line begins further left and says the same)
             } else if menu_tab == 4 && matches!(menu_sub, 7..=12 | boom::MENU) {
                 draw_text("A/D or click adjusts value · W/S picks a row · ESC back to categories",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
@@ -20997,7 +21099,7 @@ async fn main() {
         } else if overlay && !menu {
             // (TAB shows the pilots instead)
             if !is_key_down(KeyCode::Tab) {
-                pause::draw(&mp_client.as_ref().and_then(|m| m.vote_for_page()));
+                pause::draw(&mp_client.as_ref().and_then(|m| m.vote_for_page()), start_key.is_some());
             }
         } else if paused && !menu {
             let (sw, sh) = (screen_width(), screen_height());
@@ -21021,6 +21123,14 @@ async fn main() {
             let opt = "OPTIONS";
             let wo = measure_text(opt, None, 24, 1.0).width;
             draw_text(opt, rx + (rw - wo) / 2.0, ry + 30.0, 24.0, WHITE);
+            if start_key.is_some() {
+                let (rx, ry, rw, rh) = pause_start_rect(sw, sh);
+                draw_rectangle(rx, ry, rw, rh, Color::new(0.4, 0.9, 1.0, 0.18));
+                draw_rectangle_lines(rx, ry, rw, rh, 2.0, Color::new(0.4, 0.9, 1.0, 0.9));
+                let t = "PLACE TO START";
+                let w = measure_text(t, None, 24, 1.0).width;
+                draw_text(t, rx + (rw - w) / 2.0, ry + 30.0, 24.0, WHITE);
+            }
         } else if paused && menu {
             // pause holds through the menu overlay now: say so, because the
             // world behind is frozen and that is not obvious from a still
@@ -21105,7 +21215,7 @@ async fn main() {
                     .collect();
                 let title = match menu_sub {
                     0 => MENU_TABS[menu_tab].to_string(),
-                    1 if list_free => "FREESTYLE MAPS".into(),
+                    1 if list_free => if list_pick { "PLACE TO START" } else { "FREESTYLE MAPS" }.into(),
                     1 => "SELECT MAP".into(),
                     2 => world_names[menu_world].clone(),
                     3 => "WHATS NEW".into(),
@@ -21164,7 +21274,7 @@ async fn main() {
                 }
                 v["hole"] = json!(if table { 4.0 / 3.0 } else if menu_sub == boom::MENU { 1.35 } else { 0.0 });
                 v
-            } else if shelf.building() {
+            } else if shelf.building() || picker.is_some() {
                 // (all its buttons are on the canvas)
                 json!({ "s": "edit" })
             } else if photo {
@@ -21172,9 +21282,9 @@ async fn main() {
             } else if spectate {
                 json!({ "s": "spec" })
             } else if paused {
-                json!({ "s": "pause", "mp": mp_client.is_some() })
+                json!({ "s": "pause", "mp": mp_client.is_some(), "start": start_key.is_some() })
             } else if overlay {
-                json!({ "s": "pause", "mp": true, "live": true, "vote": mp_client.as_ref().and_then(|m| m.vote_for_page()) })
+                json!({ "s": "pause", "mp": true, "live": true, "start": start_key.is_some(), "vote": mp_client.as_ref().and_then(|m| m.vote_for_page()) })
             } else if drone.finished {
                 let gh = if !ghost_best.s.is_empty() { &ghost_best } else { &ghost_rec };
                 json!({ "s": "done", "go": !mp_client.as_ref().is_some_and(|mp| mp.racing()), "ghost": !gh.s.is_empty(), "mp": mp_client.is_some() })
@@ -21421,6 +21531,20 @@ mod tests {
             d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         assert!((d.spin.x / RATE_PITCH - 1.0).abs() < 0.03, "{} rad/s", d.spin.x);
+    }
+
+    #[test]
+    fn escape_leaves_the_track_editor_for_the_main_menu() {
+        // it went to GHOSTS, whose number is one less, and from there to WHATS NEW
+        assert_eq!([1, 2, 3, 4, 5].map(page_before), [0, 1, 0, 0, 0]);
+    }
+
+    #[test]
+    fn the_garage_fits_the_room_of_the_menus() {
+        let (x, y, w, picture, all) = garage_panel(scale::ROOM.x);
+        assert!(x + w <= scale::ROOM.x && y + all < scale::ROOM.y, "it ends at {}", y + all);
+        // two lines of numbers below the picture
+        assert!(all >= picture + 16.0 + 34.0 + 6.0);
     }
 
     #[test]
