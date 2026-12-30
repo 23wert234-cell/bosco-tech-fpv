@@ -1459,6 +1459,18 @@ const UI_SIZE: usize = 6;
 const OSD_SIZE: usize = 7;
 
 /// keep the selected row on screen in long submenu lists
+/// ESC on one of the pages with small numbers: a course list leads back to its
+/// maps, every other page to the main menu.
+fn page_before(sub: usize) -> usize {
+    if sub == 2 { 1 } else { 0 }
+}
+
+/// Panel beside the garage's rows: left, top, width, and height of the picture
+/// in it and of all.
+fn garage_panel(sw: f32) -> (f32, f32, f32, f32, f32) {
+    (sw / 2.0 + 20.0, 305.0, 440.0, 330.0, 330.0 + 72.0)
+}
+
 fn menu_window(sel: usize, len: usize) -> usize {
     sel.saturating_sub(4).min(len.saturating_sub(9))
 }
@@ -13776,6 +13788,7 @@ async fn main() {
             "CHALLENGE",
             "SELECT MAP",
             "CUSTOM GAMES",
+            "GHOSTS",
             "QUIT",
         ],
         &[
@@ -15158,9 +15171,6 @@ async fn main() {
             if let Some(t) = touch::tab() {
                 (menu_tab, menu_sub, menu_sel) = (t.min(MENU_TABS.len() - 1), 0, 0);
             }
-            if touch::did("ghosts") {
-                (menu_sub, menu_sel) = (4, 0);
-            }
             if let Some(i) = touch::row() {
                 (menu_sel, ed_cur) = if menu_sub == 5 { (0, i.min(ed_shapes.len().saturating_sub(1))) } else { (i, ed_cur) };
             }
@@ -15302,11 +15312,8 @@ async fn main() {
                     menu_sel = 6;
                 } else if (loadout::MENU..=loadout::KAMIKAZE).contains(&menu_sub) {
                     (menu_sub, menu_sel) = hangar.leave(menu_sub);
-                } else if menu_sub >= 7 || menu_sub == 3 || touch::on() && matches!(menu_sub, 4 | 5) {
-                    menu_sub = 0;
-                    menu_sel = 0;
                 } else if menu_sub > 0 {
-                    menu_sub -= 1;
+                    menu_sub = page_before(menu_sub);
                     menu_sel = 0;
                 } else if menu_from_race {
                     // back to the race that is still live behind the menu
@@ -15735,6 +15742,10 @@ async fn main() {
                                     .unwrap_or(0);
                                 menu_sel = 0;
                                 menu_sub = 1;
+                            }
+                            "GHOSTS" => {
+                                menu_sub = 4;
+                                menu_sel = 0;
                             }
                             "DOGFIGHT" => {
                                 menu_sub = 15;
@@ -20666,9 +20677,9 @@ async fn main() {
                 explosions.draw_preview(cw / 2.0 + 250.0, 306.0);
             }
             if in_drone_gar {
-                let (px, py, pw, ph) = (cw / 2.0 + 20.0, 305.0, 440.0, 330.0);
-                draw_rectangle(px, py, pw, ph + 86.0, Color::new(0.06, 0.08, 0.11, 0.95));
-                draw_rectangle_lines(px, py, pw, ph + 86.0, 1.5, Color::new(0.45, 1.0, 0.6, 0.55));
+                let (px, py, pw, ph, all) = garage_panel(cw);
+                draw_rectangle(px, py, pw, all, Color::new(0.06, 0.08, 0.11, 0.95));
+                draw_rectangle_lines(px, py, pw, all, 1.5, Color::new(0.45, 1.0, 0.6, 0.55));
                 if let Some(rt) = &preview_rt {
                     draw_texture_ex(
                         &rt.texture,
@@ -20795,6 +20806,8 @@ async fn main() {
             if menu_tab == 4 && menu_sub == 0 {
                 draw_text("Enter or click opens a category · W/S picks row · A/D switches tab",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
+            } else if (menu_tab, menu_sub) == (4, 10) {
+                // (its own line begins further left and says the same)
             } else if menu_tab == 4 && matches!(menu_sub, 7..=12 | boom::MENU) {
                 draw_text("A/D or click adjusts value · W/S picks a row · ESC back to categories",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
@@ -21516,6 +21529,20 @@ mod tests {
             d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         assert!((d.spin.x / RATE_PITCH - 1.0).abs() < 0.03, "{} rad/s", d.spin.x);
+    }
+
+    #[test]
+    fn escape_leaves_the_track_editor_for_the_main_menu() {
+        // it went to GHOSTS, whose number is one less, and from there to WHATS NEW
+        assert_eq!([1, 2, 3, 4, 5].map(page_before), [0, 1, 0, 0, 0]);
+    }
+
+    #[test]
+    fn the_garage_fits_the_room_of_the_menus() {
+        let (x, y, w, picture, all) = garage_panel(scale::ROOM.x);
+        assert!(x + w <= scale::ROOM.x && y + all < scale::ROOM.y, "it ends at {}", y + all);
+        // two lines of numbers below the picture
+        assert!(all >= picture + 16.0 + 34.0 + 6.0);
     }
 
     #[test]
