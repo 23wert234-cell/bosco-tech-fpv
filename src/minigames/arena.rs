@@ -3,7 +3,7 @@
 use super::super::*;
 use super::geo::*;
 use super::rules::{arena::*, film};
-pub use super::rules::arena::{BOWL, DUNES, LEA, YARD};
+pub use super::rules::arena::{BOWL, DUNES, HEATH, LEA, YARD};
 use ::std::cell::{Cell, RefCell};
 
 /// squares of 1 m where nothing grows
@@ -164,7 +164,8 @@ pub fn level(x: f32, z: f32, y: f32) -> f32 {
         return y;
     }
     let u = ((x.hypot(z) - LEVEL_R - 8.0) / 130.0).clamp(0.0, 1.0);
-    y * u * u * (3.0 - 2.0 * u)
+    // (never -0)
+    y * u * u * (3.0 - 2.0 * u) + 0.0
 }
 
 pub fn pad_at() -> Option<(Vec3, f32)> {

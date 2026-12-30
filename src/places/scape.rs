@@ -557,7 +557,7 @@ fn paint(g: &mut Ground, s: &Spec) {
         }
         // washed stones along a lake
         let h = q.h[j * (n + 1) + i];
-        if steep < 1.5 && s.lakes.iter().any(|l| h < l[0] + 1.2 && h < l[0] + 0.45 + 0.35 * rough() && p.x > l[1] - 3.0 && p.x < l[3] + 3.0 && p.y > l[2] - 3.0 && p.y < l[4] + 3.0) {
+        if steep < 1.5 && !s.style.rocky && s.lakes.iter().any(|l| h < l[0] + 1.2 && h < l[0] + 0.45 + 0.35 * rough() && p.x > l[1] - 3.0 && p.x < l[3] + 3.0 && p.y > l[2] - 3.0 && p.y < l[4] + 3.0) {
             return (GRAVEL, 235, wet);
         }
         let (k, share) = (s.kind)(col, steep, p);
@@ -955,7 +955,7 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
         return Box::new(move |k, g, lo, side| scrub(k, g, lo, side, &full, own, many, grey, (shore, swept, gold, mud)));
     }
     let blades = s.style.blades;
-    let wild = s.style.wild;
+    let (wild, heath) = (s.style.wild, s.style.rocky);
     Box::new(move |k, g, lo, side| {
         let n = (side * 2.0) as i32;
         let (i0, j0) = ((lo.x * 2.0) as i32, (lo.y * 2.0) as i32);
@@ -988,6 +988,21 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
                     }
                     continue;
                 }
+                // heather, crowberry and ferns between the grass, in cracks of the rock, too
+                if heath {
+                    let here = noise2(x / 7.0, z / 7.0, 61.0) + 0.5 * noise2(x / 2.2, z / 2.2, 62.0);
+                    let slope = g.slope(x, z);
+                    let much = smooth(-0.15, 0.45, here) * if kind == GRASS { 0.34 } else { 0.10 * smooth(0.62, 0.80, slope.y) };
+                    if dice(s, 53) < much && g.at(x, z) > 1.6 && k.v.len() < 62_000 {
+                        let p = v3(x, g.at(x, z), z);
+                        if free(&full, p, 0.15, 0.4) {
+                            let (t, e) = (0.75 + 0.5 * dice(s, 54), 0.7 + 0.6 * dice(s, 55));
+                            let tint = [[0.86, 0.50, 0.78], [0.62, 0.52, 0.42], [0.42, 0.58, 0.44]][((here * 1.6 + 0.6 + 0.9 * dice(s, 56)).clamp(0.0, 2.0)) as usize];
+                            herb(k, p, (0.85 * e, 0.40 * e), 6, s, slope, tint.map(|c: f32| (c * t).min(1.0)));
+                            continue;
+                        }
+                    }
+                }
                 if dice(s, 43) > lush * if blades { 1.0 } else { lush } * 0.92 {
                     continue;
                 }
@@ -1013,7 +1028,7 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
                     let old = if dice(s, 49) < 0.16 { 0.7 } else { 0.0 };
                     let leaf = [(c[0] / c[1].max(0.02) * 0.80).clamp(0.45, 0.80), 0.74, (c[2] / c[1].max(0.02) * 0.95).clamp(0.35, 0.80)];
                     // (the leaf they are cut from is yellow, a wild meadow is not)
-                    let leaf = if wild { [leaf[0] * 0.86, 0.60, (leaf[2] * 1.45).min(0.80)] } else { leaf };
+                    let leaf = if heath { [leaf[0] * 0.80, 0.62, (leaf[2] * 1.25).min(0.80)] } else if wild { [leaf[0] * 0.86, 0.60, (leaf[2] * 1.45).min(0.80)] } else { leaf };
                     let tint = if wild { [(tint[0] * 1.15).min(1.0), tint[1] * 1.12, (tint[2] * 1.7).min(0.95)] } else { tint };
                     let leaf = [0, 1, 2].map(|n| mix(leaf[n], STRAW.1[n], old) * t);
                     tussock(k, p, (0.40 * tall, 0.36 * tall), 13, s, slope, leaf);

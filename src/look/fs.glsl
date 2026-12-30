@@ -201,7 +201,7 @@ float sunlit(vec3 p, vec3 N) {
 
 vec3 lin(vec3 c) { return c * c; }
 
-#if defined(RUSTY) && !defined(LOW)
+#if defined(RUSTY) && !defined(LOW) || defined(FALLS)
 float blot(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     f *= f * (3.0 - 2.0 * f);
@@ -254,6 +254,18 @@ void main() {
     // (the joints stay dark although two pictures meet)
     t *= mix(1.0, dot(t, vec3(0.333)) / MEAN, 0.6);
     vec4 n = mix(texture2D(Nrm, uv * SCALE + s1), texture2D(Nrm, uv * SCALE + s2), over);
+#elif defined(CRAGGY)
+    // rock of any shape: seen along the three axes
+    vec3 face = abs(N) * abs(N);
+    face *= face;
+    face /= face.x + face.y + face.z;
+    vec2 sx = vec2(wpos.z + wpos.y * 0.18, wpos.z * 0.18 - wpos.y) * SCALE;
+    vec2 sy = wpos.xz * SCALE;
+    vec2 sz = vec2(wpos.x + wpos.y * 0.18, wpos.x * 0.18 - wpos.y) * SCALE;
+    vec4 n = texture2D(Nrm, sx) * face.x + texture2D(Nrm, sy) * face.y + texture2D(Nrm, sz) * face.z;
+    vec3 t = texture2D(Texture, sx).rgb * face.x + texture2D(Texture, sy).rgb * face.y + texture2D(Texture, sz).rgb * face.z;
+    // (the scan is of red rock)
+    t = mix(vec3(dot(t, vec3(0.35, 0.45, 0.20))), t, 0.22);
 #else
     vec4 n = texture2D(Nrm, AT * SCALE);
     vec3 t = texture2D(Texture, AT * SCALE).rgb;
@@ -379,6 +391,36 @@ void main() {
 #endif
 #endif
 #endif
+#endif
+
+#ifdef FALLS
+    // water on its way down (r: how steep, g: across): threads and veils that
+    // run, dark and clear where it is level
+    float fast = Cfg.y * (1.6 + 5.5 * color.r);
+    float veil = blot(vec2(uv.x * 0.9, (uv.y - fast) * 0.16)) * 0.5 + blot(vec2(uv.x * 2.6 + 7.0, (uv.y - fast * 1.2) * 0.42)) * 0.5;
+    float thread = blot(vec2(uv.x * 9.0, (uv.y - fast * 1.35) * 0.9));
+    float side = 1.0 - abs(color.g * 2.0 - 1.0);
+    if (color.b > 0.75) {
+        // a high fall: whole and white, strands in it, frayed only at its rims;
+        // from afar all of it is softer
+        float afar = smoothstep(70.0, 320.0, d);
+        float fray = (blot(vec2(uv.x * 1.3, (uv.y - fast) * 0.07)) - 0.5) * 0.55 + (blot(vec2(uv.x * 5.0, (uv.y - fast) * 0.22)) - 0.5) * 0.35 * (1.0 - afar);
+        float grain = fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.00584))));
+        float body = side + fray * (1.0 - side);
+        if (body < 0.16 + 0.26 * grain) discard;
+        float strand = blot(vec2(uv.x * 7.0, (uv.y - fast * 1.25) * 0.30)) * 0.6 * (1.0 - 0.7 * afar) + 0.21 * afar + veil * 0.4;
+        // (longer ones are seen from afar)
+        strand += (blot(vec2(uv.x * 0.8 + 3.0, (uv.y - fast) * 0.035)) - 0.5) * 0.7;
+        c = mix(vec3(0.12, 0.14, 0.15), vec3(0.42, 0.46, 0.48), smoothstep(0.20, 0.95, strand * 0.75 + body * 0.45));
+        rough = 0.7;
+        bend *= 0.2;
+    } else {
+    if (side + (veil - 0.5) * 0.7 + (blot(vec2(uv.x * 3.0, uv.y * 0.7)) - 0.5) * 0.5 + (blot(vec2(uv.x * 11.0, uv.y * 2.1)) - 0.5) * 0.45 < 0.24) discard;
+    float white = smoothstep(0.30, 0.62, veil * 0.55 + thread * 0.35 + color.r * 0.42 - 0.12) * smoothstep(0.10, 0.55, color.r + 0.18 * veil);
+    c = mix(vec3(0.018, 0.026, 0.026), vec3(0.36, 0.40, 0.42) * (0.55 + 0.75 * thread), white);
+    rough = mix(0.12, 0.6, white);
+    bend *= 0.4;
+    }
 #endif
 
 #if defined(SNOWS) && defined(PURE) && defined(SOLID)

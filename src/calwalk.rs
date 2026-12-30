@@ -352,6 +352,26 @@ mod tests {
         assert_eq!(got, [0.0; 4]);
     }
 
+    /// Who has a saved calibration keeps the throttle they had, whichever way
+    /// "no thrust in the middle" was set: that it is off for a radio now is
+    /// only for new ones. The files are as the game wrote them before.
+    #[test]
+    fn a_saved_radio_keeps_its_throttle() {
+        let _g = quiet();
+        let file = |limit: &str| format!(r#"{{"ver":3,"kind":1,"ch":[{{"min":-32767.0,"max":32767.0}},{{"min":-32767.0,"max":32767.0}},{{"min":-32767.0,"max":32767.0}},{{"min":-32767.0,"max":32767.0}}],"ax":[3,0,1,2],"sgn":[1.0,1.0,-1.0,1.0]{limit}}}"#);
+        // (the oldest files don't say it)
+        for (say, limit) in [(r#","limit_thr":true"#, true), (r#","limit_thr":false"#, false), ("", false)] {
+            let cal: PadCal = serde_json::from_str(&file(say)).unwrap();
+            assert_eq!(cal.limit_thr, limit);
+            for k in -20..=20 {
+                let at = k as f32 / 20.0;
+                let want = if !limit { (at + 1.0) / 2.0 } else if at < 0.02 { 0.0 } else { at };
+                let got = { RADIO }.flies(cal, [0.0, 0.0, 0.0, at])[0];
+                assert!((got - want).abs() < 1e-4, "limit {limit}, stick at {at}: {got} instead of {want}");
+            }
+        }
+    }
+
     /// Files saved before stay as they are.
     #[test]
     fn an_old_file_is_still_read() {

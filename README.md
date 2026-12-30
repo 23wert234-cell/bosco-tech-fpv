@@ -44,6 +44,7 @@ or WAV for these clips. Check the mix by ear on both platforms.
 Map data of the real places: © OpenStreetMap contributors (ODbL); Source:
 Federal Office of Topography swisstopo; IGN – LiDAR HD, BD TOPO and BD ORTHO (Licence Ouverte 2.0);
 © GeoBasis-DE / LGB, dl-de/by-2-0, data changed;
+© Kartverket (Norway), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), data changed;
 Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights
 reserved. Details in [docs/PLACES.md](docs/PLACES.md) and, for the scanned
@@ -1390,6 +1391,8 @@ From the first days of the game, newest first. Much has changed since; what came
 
 ## Round 65: rain in Paris and Fjordland (#84)
 
+(The new Fjordland, Stormfjord, is damp but dry; the arena WindyMeadow kept the rain.)
+
 - Rain falls in Paris and Fjordland, picked through the #35 weather hook (`rain_world`), so per-world selection stays in one place.
 - Screen-space streaks: 320 slanted streaks falling at 900–1600 px/s.
 - Wet ground: the ground tint is 20 % darker in rainy worlds (`RAIN_WET`).
@@ -1529,7 +1532,8 @@ only, so the gates, built at flat-world height, sat up to 40 m inside the
 island and the course could not be flown. `island_dome(world, x, z)` is now
 shared by the terrain and the race setup, which raises each gate by the
 dome height under it. The demo now clears all 19 Fjordland gates.
-Tests: `fjordgates229_tests`.
+(Dome, picture and test went with the old map; see Stormfjord in
+docs/PLACES.md.)
 
 Seed-4 matrix summary (22 worlds x VTX presets 0-4 x day/night, frame 300):
 no black or white frames, no NaN geometry, no panics besides the expected
@@ -1547,7 +1551,7 @@ WinterMood, Rudersdorf and Fjordland now have the same treatment: the
 the "after" build is current main, and both states of a pair share one
 camera pose so the diff is honest.
 
-(Rudersdorf's pair went with the old map.)
+(The pairs of Rudersdorf and Fjordland went with the old maps.)
 
 WinterMood and Rudersdorf ship top-pose pairs only: the low chase pose
 renders at ~5 min/frame under llvmpipe on those two worlds (foliage SSS

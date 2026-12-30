@@ -2024,6 +2024,57 @@ pub mod tests {
         voxel::leave();
     }
 
+    /// What bots ask of a map stays within bounds in every frame, also beside
+    /// scanned things with thousands of small triangles. Work is counted, not
+    /// timed. By hand: BT_WORLDS, BT_SEEDS=from-to, BT_LONG and BT_DT in s,
+    /// BT_ALL=1 looks at every triangle as it was before;
+    /// `flown` is the same as long as all of them fly the same way.
+    #[test]
+    fn no_frame_asks_too_much_of_a_map() {
+        let _g = lock();
+        let env = |k: &str| std::env::var(k).ok();
+        let num = |k: &str, d: f32| env(k).map_or(d, |v| v.parse().unwrap());
+        let (long, dt) = (num("BT_LONG", 60.0), num("BT_DT", 0.016));
+        let seeds = env("BT_SEEDS").map_or((3, 3), |v| v.split_once('-').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap())).unwrap());
+        let worlds = env("BT_WORLDS").unwrap_or(places::WORLDS.join(","));
+        places::work::ALL.set(env("BT_ALL").is_some());
+        let mut wrong = Vec::new();
+        for world in worlds.split(',') {
+            let (mut ms, mut work, mut flown) = (Vec::new(), Vec::new(), 0xcbf2_9ce4_8422_2325u64);
+            for seed in seeds.0..=seeds.1 {
+                let classes = [5, 6, 9, 4, 5, 10, 7, 5, 12, 6];
+                let all: Vec<(u8, usize)> = (0..5 + seed % 3).map(|i| (((i + seed) % 4) as u8, classes[(seed * 3 + i) as usize % 10])).collect();
+                let mut a = Arena::new(Land::new(world), &all, seed);
+                for f in 0..(long / dt) as usize {
+                    let was = a.host_s;
+                    places::work::take();
+                    a.step(dt);
+                    // (the first ones sort the things of the map)
+                    if f > 5 {
+                        work.push(places::work::take());
+                        ms.push((a.host_s - was) * 1e3);
+                    }
+                    for v in a.host.bots.iter().flat_map(|b| b.d.pos.to_array()) {
+                        flown = (flown ^ v.to_bits() as u64).wrapping_mul(0x100_0000_01b3);
+                    }
+                }
+            }
+            ms.sort_by(f64::total_cmp);
+            work.sort();
+            let at = |p: f64| ((ms.len() - 1) as f64 * p) as usize;
+            let mean = ms.iter().sum::<f64>() / ms.len() as f64;
+            println!("T {world} {} frames, ms: mean {mean:.3} 99% {:.3} 99.9% {:.3} max {:.1}, work: 99% {} 99.9% {} max {}, over 5 ms {}, flown {flown:016x}", ms.len(), ms[at(0.99)], ms[at(0.999)], ms[at(1.0)], work[at(0.99)], work[at(0.999)], work[at(1.0)], ms.iter().filter(|m| **m > 5.0).count());
+            // a plane that looks for a way off its launcher asks the most, once
+            if work[at(0.99)] > 150_000 || work[at(0.999)] > 350_000 || work[at(1.0)] > 900_000 {
+                wrong.push(world.to_string());
+            }
+        }
+        voxel::leave();
+        places::leave();
+        places::work::ALL.set(false);
+        assert!(wrong.is_empty(), "too much work on {wrong:?}");
+    }
+
     /// Real places: bots start on free ground, keep out of the rock and don't
     /// get stuck in it.
     #[test]

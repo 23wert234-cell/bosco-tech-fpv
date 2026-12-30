@@ -55,10 +55,15 @@ enum Place {
     City,
 }
 
+#[cfg(test)]
+pub fn homes(world: &str) -> bool {
+    matches!(place_of(world), Place::Homes)
+}
+
 fn place_of(world: &str) -> Place {
     match world {
         crate::minigames::arena::LEA => Place::City,
-        "Fjordland" | crate::minigames::arena::BOWL => Place::Homes,
+        crate::minigames::arena::HEATH | crate::minigames::arena::BOWL => Place::Homes,
         _ => Place::Works,
     }
 }
@@ -714,7 +719,7 @@ mod tests {
     #[test]
     fn what_is_seen_is_what_is_hit() {
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in [crate::minigames::arena::YARD, "Fjordland"] {
+        for world in [crate::minigames::arena::YARD, crate::minigames::arena::HEATH] {
             let b = build(&[HOUSE], &[], &palette_for(world), &t);
             assert!(b.meshes().all(|m| m.vertices.len() <= 16_000 && m.indices.iter().all(|&i| (i as usize) < m.vertices.len())));
             let v = all(&b);

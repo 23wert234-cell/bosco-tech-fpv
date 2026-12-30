@@ -8,6 +8,7 @@
 use super::*;
 #[cfg(target_arch = "wasm32")]
 use crate::platform::std;
+use std::cell::Cell;
 use std::sync::Arc;
 
 mod alpine;
@@ -25,6 +26,7 @@ mod lode;
 mod karst;
 mod ranch;
 mod dock;
+mod fjord;
 mod etretat;
 mod landwasser;
 mod paris;
@@ -60,8 +62,9 @@ pub const LODE: &str = "RedLode";
 pub const KARST: &str = "KarstTown";
 pub const RANCH: &str = "PrairieRanch";
 pub const DOCK: &str = "DryDock";
+pub const FJORD: &str = "Fjordland";
 pub const ODER: &str = "OderPowerhouse";
-pub const WORLDS: [&str; 22] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, SANTA_MONICA, PALOS_VERDES, ALPINE, ARENA, COVE, WADI, FROST, FORGE, KILN, RIDGE, LODE, KARST, RANCH, DOCK];
+pub const WORLDS: [&str; 23] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, SANTA_MONICA, PALOS_VERDES, ALPINE, ARENA, COVE, WADI, FROST, FORGE, KILN, RIDGE, LODE, KARST, RANCH, DOCK, FJORD];
 
 /// The map somebody made with the editor (`custom::set`).
 pub const CUSTOM: &str = "Custom";
@@ -88,6 +91,7 @@ pub fn modern(world: &str) -> Option<(&'static str, &'static look::Style)> {
         KARST => Some((KARST, &look::KARSTS)),
         RANCH => Some((RANCH, &look::RANCHES)),
         DOCK => Some((DOCK, &look::DOCKS)),
+        FJORD => Some((FJORD, &look::FJORDS)),
         _ => None,
     }
 }
@@ -453,11 +457,38 @@ struct Tris {
     squares: Vec<(u32, i32, i32)>,
     first: Vec<u32>,
     list: Vec<u32>,
+    /// the space that every `GROUP` entries of the list take up, and every
+    /// `GROUP` of those
+    around: [Vec<(Vec3, Vec3)>; 2],
     /// highest point of every cell, buildings too
     tops: Vec<f32>,
 }
 
 const BIN: f32 = 8.0;
+
+/// Scanned things have thousands of triangles in one box, neighbours mostly
+/// one after the other: so many at once are left out when they are far off.
+const GROUP: usize = 16;
+/// Room for rounding, so that leaving out never changes an answer.
+const SLACK: Vec3 = Vec3::splat(0.02);
+
+/// Counts what is looked at, for the tests: time would depend on the computer.
+#[cfg(test)]
+pub mod work {
+    use super::Cell;
+    thread_local!(static N: Cell<u64> = const { Cell::new(0) });
+    thread_local!(pub static ALL: Cell<bool> = const { Cell::new(false) });
+    /// Leave nothing out, to compare.
+    pub fn all() -> bool {
+        ALL.with(|a| a.get())
+    }
+    pub fn add(n: u64) {
+        N.with(|c| c.set(c.get() + n));
+    }
+    pub fn take() -> u64 {
+        N.with(|c| c.replace(0))
+    }
+}
 
 impl Tris {
     fn square(&self, x: f32, z: f32) -> Option<usize> {
@@ -526,6 +557,15 @@ impl Tris {
                 at[c] += 1;
             });
         }
+        let small: Vec<(Vec3, Vec3)> = list
+            .chunks(GROUP)
+            .map(|c| {
+                let p = || c.iter().flat_map(|&i| tri(&self.t[i as usize]));
+                (p().fold(Vec3::MAX, Vec3::min) - SLACK, p().fold(Vec3::MIN, Vec3::max) + SLACK)
+            })
+            .collect();
+        let big = small.chunks(GROUP).map(|c| c.iter().fold((Vec3::MAX, Vec3::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)))).collect();
+        self.around = [small, big];
         let row = (side * TC) as usize;
         let mut tops = vec![f32::MIN; row * row];
         for t in &self.t {
@@ -543,28 +583,41 @@ impl Tris {
 
     /// A triangle comes closer to a point than `r`.
     fn touches(&self, p: Vec3, r: f32) -> bool {
-        self.gap(p, r) < r
+        self.closer(p, r, true) < r
     }
 
     /// Distance to the nearest triangle, at most `r`.
     fn gap(&self, p: Vec3, r: f32) -> f32 {
-        let mut d = r;
-        self.near(p, r, |i| {
-            let c = self.corners(i);
-            // most are far off, and that shows from the box around them
-            if (c[0].min(c[1]).min(c[2]) - p).max_element() < d && (p - c[0].max(c[1]).max(c[2])).max_element() < d {
-                d = d.min(p.distance(closest_on_triangle(p, c)));
+        self.closer(p, r, false)
+    }
+
+    /// The same; `any`: the first one within `r` will do.
+    fn closer(&self, p: Vec3, r: f32, any: bool) -> f32 {
+        let d = Cell::new(r);
+        // most are far off, and that shows from the box around them
+        let near = |lo: Vec3, hi: Vec3| (lo - p).max(p - hi).max_element() < d.get();
+        for bin in self.boxes(p, r) {
+            let done = self.pick(bin, near, |i| {
+                let c = self.corners(i);
+                if near(c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2])) {
+                    d.set(d.get().min(p.distance(closest_on_triangle(p, c))));
+                }
+                any && d.get() < r
+            });
+            if done {
+                break;
             }
-        });
-        d
+        }
+        d.get()
     }
 
     fn corners(&self, i: u32) -> [Vec3; 3] {
         self.t[i as usize].map(|k| self.v[k as usize])
     }
 
-    /// Triangles of one column between two heights, box by box.
-    fn column(&self, x: f32, z: f32, lo: f32, hi: f32) -> impl DoubleEndedIterator<Item = (f32, &[u32])> {
+    /// Boxes of one column between two heights: the foot of each, and what is
+    /// in it as a piece of the list.
+    fn column(&self, x: f32, z: f32, lo: f32, hi: f32) -> impl DoubleEndedIterator<Item = (f32, std::ops::Range<usize>)> {
         let (at, a, b) = self.square(x, z).map_or((0, 0, -1), |s| self.squares[s]);
         let sub = |v: f32| ((((v + self.half) / CELL).floor() as i64).rem_euclid(TILE_CELLS as i64)) as usize;
         let rows = b.saturating_sub(a).saturating_add(1).max(0) as usize;
@@ -572,8 +625,54 @@ impl Tris {
         let (y0, y1) = (((lo / BIN).floor() as i32).max(a), ((hi / BIN).floor() as i32).min(b));
         (y0..=y1).map(move |y| {
             let c = col + (y - a) as usize;
-            (y as f32 * BIN, &self.list[self.first[c] as usize..self.first[c + 1] as usize])
+            (y as f32 * BIN, self.first[c] as usize..self.first[c + 1] as usize)
         })
+    }
+
+    /// Every triangle of a piece of the list, in its order, but whole groups
+    /// are left out where `may` says no to the space they take up. Ends when
+    /// `f` says true, and tells so.
+    fn pick(&self, r: std::ops::Range<usize>, may: impl Fn(Vec3, Vec3) -> bool, mut f: impl FnMut(u32) -> bool) -> bool {
+        #[cfg(test)]
+        work::add(1);
+        #[cfg(test)]
+        let may = |lo, hi| {
+            work::add(1);
+            work::all() || may(lo, hi)
+        };
+        const MANY: usize = GROUP * GROUP;
+        let mut at = r.start;
+        while at < r.end {
+            if r.end - at > 2 * GROUP && (at == r.start || at % MANY == 0) {
+                let (lo, hi) = self.around[1][at / MANY];
+                if !may(lo, hi) {
+                    at = (at / MANY + 1) * MANY;
+                    continue;
+                }
+            }
+            let end = ((at / GROUP + 1) * GROUP).min(r.end);
+            let (lo, hi) = self.around[0][at / GROUP];
+            if may(lo, hi) {
+                #[cfg(test)]
+                work::add((end - at) as u64);
+                if self.list[at..end].iter().any(|&i| f(i)) {
+                    return true;
+                }
+            }
+            at = end;
+        }
+        false
+    }
+
+    /// Where a vertical line meets those of a box between two heights.
+    fn upright(&self, r: std::ops::Range<usize>, at: (f32, f32), high: (f32, f32), once: bool, mut f: impl FnMut(u32, (f32, bool))) {
+        let may = |lo: Vec3, hi: Vec3| at.0 >= lo.x && at.0 <= hi.x && at.1 >= lo.z && at.1 <= hi.z && high.1 >= lo.y && high.0 <= hi.y;
+        self.pick(r, may, |i| {
+            if let Some(h) = self.cross(i, at.0, at.1, once) {
+                f(i, h);
+            }
+            false
+        });
     }
 
     /// Where the vertical line through a spot meets a triangle, and whether
@@ -598,12 +697,12 @@ impl Tris {
     fn below(&self, x: f32, z: f32, y: f32, built: bool) -> Option<f32> {
         for (foot, bin) in self.column(x, z, f32::MIN, y).rev() {
             // what a triangle does below this box is found again further down
-            let best = bin
-                .iter()
-                .filter(|&&i| built || i < self.built)
-                .filter_map(|&i| self.cross(i, x, z, false).filter(|h| h.1 && h.0 <= y && h.0 >= foot - 1e-3))
-                .map(|h| h.0)
-                .max_by(f32::total_cmp);
+            let mut best: Option<f32> = None;
+            self.upright(bin, (x, z), (foot - 1e-3, y), false, |i, h| {
+                if (built || i < self.built) && h.1 && h.0 <= y && h.0 >= foot - 1e-3 {
+                    best = Some(best.map_or(h.0, |b| if h.0.total_cmp(&b).is_ge() { h.0 } else { b }));
+                }
+            });
             if let Some(h) = best {
                 return Some(h);
             }
@@ -611,33 +710,40 @@ impl Tris {
         None
     }
 
+    /// Is a point over the highest thing of its cell, the ground too?
+    fn over(&self, p: Vec3) -> bool {
+        #[cfg(test)]
+        if work::all() {
+            return false;
+        }
+        let g = |v: f32| ((v + self.half) / CELL).floor() as usize;
+        self.square(p.x, p.z).is_some() && p.y > self.tops[g(p.z) * self.side * TILE_CELLS + g(p.x)] + SLACK.y
+    }
+
     /// Are there more roofs than ceilings above a point? Counting them all
     /// lets solids overlap.
     fn inside(&self, p: Vec3) -> bool {
+        if self.over(p) {
+            return false;
+        }
         let mut n = 0;
         for (foot, bin) in self.column(p.x, p.z, p.y, 1e6) {
-            for h in bin.iter().filter_map(|&i| self.cross(i, p.x, p.z, true)).filter(|h| h.0 > p.y && h.0 >= foot && h.0 < foot + BIN) {
-                n += if h.1 { 1 } else { -1 };
-            }
+            self.upright(bin, (p.x, p.z), (p.y.max(foot), foot + BIN), true, |_, h| {
+                if h.0 > p.y && h.0 >= foot && h.0 < foot + BIN {
+                    n += if h.1 { 1 } else { -1 };
+                }
+            });
         }
         n > 0
     }
 
-    fn near(&self, p: Vec3, r: f32, mut f: impl FnMut(u32)) {
+    /// The boxes that `r` around a point reaches into.
+    fn boxes(&self, p: Vec3, r: f32) -> impl Iterator<Item = std::ops::Range<usize>> {
         let g = |v: f32| ((v + self.half) / CELL).floor();
         let mid = |c: f32| (c + 0.5) * CELL - self.half;
+        let to = |a: f32, b: f32| std::iter::successors(Some(a), |v| Some(v + 1.0)).take_while(move |v| *v <= b);
         let (x0, x1, z0, z1) = (g(p.x - r), g(p.x + r), g(p.z - r), g(p.z + r));
-        let mut z = z0;
-        while z <= z1 {
-            let mut x = x0;
-            while x <= x1 {
-                for (_, bin) in self.column(mid(x), mid(z), p.y - r, p.y + r) {
-                    bin.iter().for_each(|&i| f(i));
-                }
-                x += 1.0;
-            }
-            z += 1.0;
-        }
+        to(z0, z1).flat_map(move |z| to(x0, x1).map(move |x| (mid(x), mid(z)))).flat_map(move |(x, z)| self.column(x, z, p.y - r, p.y + r)).map(|b| b.1)
     }
 
     fn push_out(&self, p: Vec3, r: f32) -> Option<(Vec3, f32)> {
@@ -645,23 +751,36 @@ impl Tris {
         let far = r.max(DEEP);
         // the closest triangle; at a shared edge the one facing the point most,
         // of cloth with two sides the one towards the point
-        let mut best: Option<(f32, f32, Vec3, Vec3)> = None;
-        self.near(p, far, |i| {
-            let t = self.corners(i);
-            let q = closest_on_triangle(p, t);
-            let d = p.distance(q);
-            // (a triangle without area has no distance, and would hide all others)
-            if !(d <= far) {
-                return;
-            }
-            let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
-            let face = if d > 1e-5 { ((p - q) / d).dot(n) } else { 0.0 };
-            let more = |b: f32| face.abs() > b.abs() + 1e-4 || (face > b && face.abs() > b.abs() - 1e-4);
-            if best.is_none_or(|b| d < b.0 - 1e-4 || (d < b.0 + 1e-4 && more(b.1))) {
-                best = Some((d, face, q, n));
-            }
-        });
-        let (d, face, q, n) = best?;
+        let best: Cell<Option<(f32, f32, Vec3, Vec3)>> = Cell::new(None);
+        // not so far off that it could no longer be the closest
+        let may = |lo: Vec3, hi: Vec3| {
+            let room = best.get().map_or(far, |b| b.0) + SLACK.x;
+            (lo - p).max(p - hi).max(Vec3::ZERO).length_squared() <= room * room
+        };
+        for bin in self.boxes(p, far) {
+            self.pick(bin, may, |i| {
+                let t = self.corners(i);
+                #[cfg(test)]
+                let may = |lo, hi| work::all() || may(lo, hi);
+                if !may(t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2])) {
+                    return false;
+                }
+                let q = closest_on_triangle(p, t);
+                let d = p.distance(q);
+                // (a triangle without area has no distance, and would hide all others)
+                if !(d <= far) {
+                    return false;
+                }
+                let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+                let face = if d > 1e-5 { ((p - q) / d).dot(n) } else { 0.0 };
+                let more = |b: f32| face.abs() > b.abs() + 1e-4 || (face > b && face.abs() > b.abs() - 1e-4);
+                if best.get().is_none_or(|b| d < b.0 - 1e-4 || (d < b.0 + 1e-4 && more(b.1))) {
+                    best.set(Some((d, face, q, n)));
+                }
+                false
+            });
+        }
+        let (d, face, q, n) = best.get()?;
         if d <= 1e-5 {
             return Some((n, r));
         }
@@ -688,11 +807,12 @@ impl Tris {
                 let mut z = g(lo.z);
                 while z <= g(hi.z) {
                     for (_, bin) in self.column(mid(x), mid(z), lo.y, hi.y) {
-                        for &i in bin {
+                        self.pick(bin, |a, b| lo.cmple(b).all() && hi.cmpge(a).all(), |i| {
                             if let Some(t) = ray_triangle(a, d, self.corners(i)) {
                                 best = best.min(t);
                             }
-                        }
+                            false
+                        });
                     }
                     z += 1.0;
                 }
@@ -1367,6 +1487,7 @@ pub fn plan(world: &str) -> Plan {
         19 => karst::plan(),
         20 => ranch::plan(),
         21 => dock::plan(),
+        22 => fjord::plan(),
         _ => custom::plan(),
     }
 }
@@ -1980,7 +2101,7 @@ impl Place {
     }
 
     fn is_solid(&self, p: Vec3) -> bool {
-        (p.y < self.grid(p.x, p.z) && !self.meshed(p.x, p.z) && !self.in_cave(p)) || self.tris.inside(p)
+        !self.tris.over(p) && (p.y < self.grid(p.x, p.z) && !self.meshed(p.x, p.z) && !self.in_cave(p) || self.tris.inside(p))
     }
 
     /// Nothing within `r` of a spot is higher than this.
@@ -1997,9 +2118,8 @@ impl Place {
         if lo.y > self.peak(mid.x, mid.z, half.x.max(half.z)) {
             return true;
         }
-        let mut any = false;
         // as far as `push_out` looks for the way out
-        self.tris.near(mid, half.max_element() + 1.2, |_| any = true);
+        let any = self.tris.boxes(mid, half.max_element() + 1.2).any(|b| !b.is_empty());
         !any && !self.tris.inside(mid)
     }
 
@@ -2056,7 +2176,8 @@ impl Place {
             return false;
         }
         let deep = |p: Vec3| self.is_solid(p) || p.y - low < self.floor(p) || self.streams(p - Vec3::Y * low);
-        if deep(b) || deep(mid) || self.tris.hit(a, b).is_some() {
+        // (the quickest question first)
+        if self.tris.hit(a, b).is_some() || deep(b) || deep(mid) {
             return true;
         }
         // one that is too close already may get away from there
@@ -2331,7 +2452,7 @@ pub fn in_stream(at: Vec3) -> bool {
 /// Open sea around the map.
 pub fn outer_water() -> Vec<Mesh> {
     with(|p| {
-        let Some(l) = p.plan.water.first().filter(|_| matches!(name_of(p.kind), ETRETAT | PALOS_VERDES | COVE | DOCK | CUSTOM)) else { return Vec::new() };
+        let Some(l) = p.plan.water.first().filter(|_| matches!(name_of(p.kind), ETRETAT | PALOS_VERDES | COVE | DOCK | FJORD | CUSTOM)) else { return Vec::new() };
         let (half, y) = (p.plan.half, l.0.y + l.1.y * 0.5);
         let far = 4950.0;
         let mut m = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
@@ -2507,6 +2628,7 @@ fn courses(world: &str) -> &'static [Course] {
         KARST => karst::COURSES,
         RANCH => ranch::COURSES,
         DOCK => dock::COURSES,
+        FJORD => fjord::COURSES,
         PARIS => &[("Paris_TowerDive", paris::DIVE), ("Paris_SeineBridges", paris::SEINE), ("Paris_ChampDeMars", paris::MARS), ("Paris_Rooftops", paris::ROOFS)],
         _ => &[],
     }
@@ -2529,6 +2651,7 @@ pub fn routes(world: &str, g: &dyn Fn(f32, f32) -> f32) -> Option<(Vec<route::Ro
         KARST => Some(karst::routes(g)),
         RANCH => Some(ranch::routes(g)),
         DOCK => Some(dock::routes(g)),
+        FJORD => Some(fjord::routes(g)),
         _ => None,
     }
 }
@@ -2549,7 +2672,8 @@ pub fn gates_of(list: &[(f32, f32, f32, u8)]) -> Vec<Gate> {
             let from = if i > 0 { flat(c[i] - c[i - 1]) } else { Vec3::ZERO };
             let to = if i + 1 < c.len() { flat(c[i + 1] - c[i]) } else { Vec3::ZERO };
             let d = if i == 0 { to } else { from + to };
-            Gate { c: c[i], yaw: d.x.atan2(d.z), flash: 0.0, shape: list[i].3 }
+            // (a height of -0.0 becomes 0.0)
+            Gate { c: c[i] + Vec3::ZERO, yaw: d.x.atan2(d.z), flash: 0.0, shape: list[i].3 }
         })
         .collect()
 }
@@ -2579,6 +2703,7 @@ pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
         KARST => ([0.31, 0.54, 0.83], [0.44, 0.55, 0.34], [0.58, 0.58, 0.55]),
         RANCH => ([0.29, 0.52, 0.86], [0.62, 0.55, 0.38], [0.62, 0.57, 0.47]),
         DOCK => ([0.30, 0.50, 0.80], [0.60, 0.58, 0.54], [0.60, 0.60, 0.58]),
+        FJORD => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
         PARIS => ([0.34, 0.54, 0.84], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
         PALOS_VERDES => ([0.27, 0.51, 0.86], [0.44, 0.56, 0.32], [0.72, 0.62, 0.46]),
         SANTA_MONICA => ([0.28, 0.52, 0.86], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
@@ -2624,6 +2749,8 @@ pub fn sun(world: &str) -> Option<Vec3> {
         KARST => (46.0, 0.85, 0.53),
         RANCH => (36.0, -0.62, 0.78),
         DOCK => (38.0, 0.55, 0.62),
+        // evening: along the fjord from the west, it grazes the great wall
+        FJORD => (26.0, -0.975, 0.22),
         // afternoon, from beyond the left bank
         PARIS => (42.0, -0.74, 0.62),
         CUSTOM => (42.0, -0.66, 0.60),
@@ -2657,6 +2784,8 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         KARST => Some((360.0, 5600.0)),
         RANCH => Some((440.0, 7600.0)),
         DOCK => Some((420.0, 6800.0)),
+        // damp air
+        FJORD => Some((140.0, 3000.0)),
         _ => None,
     }
 }
@@ -4270,7 +4399,7 @@ mod tests {
             }
             let (_, t, marks, pad, yaw) = enter(w);
             set_active_pad(pad, yaw);
-            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS || w == PALOS_VERDES || w == ALPINE || w == COVE || w == WADI || w == FORGE { 1 } else if w == LODE { 2 } else if w == KARST || w == DOCK { 3 } else if w == RANCH { 1 } else if w == RUDERSDORF { 3 } else if w == ODER { 8 } else if w == ARENA { 9 } else { 0 });
+            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS || w == PALOS_VERDES || w == ALPINE || w == COVE || w == WADI || w == FORGE { 1 } else if w == LODE { 2 } else if w == KARST || w == DOCK { 3 } else if w == RANCH || w == FJORD { 1 } else if w == RUDERSDORF { 3 } else if w == ODER { 8 } else if w == ARENA { 9 } else { 0 });
             assert_eq!(water_rects(&marks).len(), marks.len(), "{w}: too little blue to count as water");
             assert!(t.h.iter().all(|h| h.is_finite()));
             let p = ACTIVE.with(|a| a.borrow().clone()).unwrap();
@@ -4516,6 +4645,7 @@ mod tests {
                 KARST => karst::probes(),
                 RANCH => ranch::probes(),
                 DOCK => dock::probes(),
+                FJORD => fjord::probes(),
                 _ => campus::probes(),
             };
             for (a, b) in open {
@@ -4559,6 +4689,8 @@ mod tests {
                     || p.streams(q + Vec3::Y * 0.1)
                     || (p.floor(q + Vec3::Y * 1.5) - y).abs() > 0.3
                     || (p.kind == 1 && y < 3.0)
+                    // (a fjord is mostly water, and nobody drives over quays)
+                    || (WORLDS[p.kind] == FJORD && (y < 0.5 || p.tris.hit(q + Vec3::Y * 1.2, Vec3::new(b.x, z + 1.2, b.y)).is_some() || p.tris.below(a.x, a.y, 1e6, true).is_some_and(|t| t > y + 0.5)))
                     // not on the quays, on the road or between the feet of the tower
                     || (p.kind == 5 && (y < 0.3 || p.plan.shape.dust(a.x, a.y).is_none_or(|d| d < 0.08) || a.distance(vec2(0.0, -150.0)) < 95.0))
                     // (not through halls: only a few points of a round are looked at)
@@ -4678,5 +4810,56 @@ mod tests {
                 assert!(h > -160.0 && h < 750.0, "{w}: hole at {q}: {h}");
             }
         });
+    }
+}
+
+/// What leaves out triangles that are far off gives the answers of what looks at all.
+#[cfg(test)]
+#[test]
+fn leaving_out_changes_no_answer() {
+    let _g = crate::TEST_GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+    for world in WORLDS {
+        if std::env::var("PL_ONLY").is_ok_and(|o| o != world) {
+            continue;
+        }
+        let p = Place::load(world);
+        let t = &p.tris;
+        let (mut looked, mut all, mut met) = (0, 0, [0; 5]);
+        let mut full: Vec<usize> = (0..t.first.len() - 1).filter(|&b| t.first[b + 1] > t.first[b]).collect();
+        full.sort_by_key(|&b| std::cmp::Reverse(t.first[b + 1] - t.first[b]));
+        for k in 0..6000 {
+            // half of them in the fullest boxes, half anywhere
+            let rnd = |j: i32| hash3(k, j, 7);
+            let b = full[(rnd(0) * if k % 2 == 0 { full.len().min(40) } else { full.len() } as f32) as usize];
+            let i = t.list[t.first[b] as usize + (rnd(1) * (t.first[b + 1] - t.first[b]) as f32) as usize];
+            let [a, b, c] = t.corners(i);
+            let on = a.lerp(b, rnd(2)).lerp(c, rnd(3));
+            let far = [0.02, 0.3, 1.5, 6.0][k as usize / 2 % 4];
+            let off = |j: i32| (vec3(rnd(j), rnd(j + 1), rnd(j + 2)) - 0.5) * 2.0;
+            let (q, r) = (on + off(4) * far, on + off(8) * far * 8.0);
+            let r = if k % 5 == 0 { q + (r - q).normalize_or(Vec3::Y) * 220.0 } else { r };
+            let ask = || {
+                let bits = |v: Vec3| v.to_array().map(f32::to_bits);
+                (
+                    t.below(q.x, q.z, q.y, true).map(f32::to_bits),
+                    t.inside(q),
+                    (t.gap(q, 0.75).to_bits(), t.gap(q, 3.0).to_bits()),
+                    [0.02, 0.3, 1.3].map(|r| t.push_out(q, r).map(|(n, d)| (bits(n), d.to_bits()))),
+                    t.hit(q, r).map(f32::to_bits),
+                    (p.is_solid(q), p.floor(q).to_bits(), p.blocks(q, q + (r - q).clamp_length_max(6.0), 0.75, 1.3)),
+                )
+            };
+            work::take();
+            let quick = ask();
+            looked += work::take();
+            work::ALL.with(|a| a.set(true));
+            let slow = ask();
+            work::ALL.with(|a| a.set(false));
+            all += work::take();
+            assert_eq!(quick, slow, "{world}: at {q}, to {r}");
+            met = [met[0] + quick.0.is_some() as u32, met[1] + quick.1 as u32, met[2] + (quick.2.0 != 0.75f32.to_bits()) as u32, met[3] + quick.3[1].is_some() as u32, met[4] + quick.4.is_some() as u32];
+        }
+        println!("T {world}: {} looked at, {} without it, met {met:?}", looked / 6000, all / 6000);
+        assert!(met.iter().all(|&m| m > 60) && looked < all, "{world}: {met:?}");
     }
 }

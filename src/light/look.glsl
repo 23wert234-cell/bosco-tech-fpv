@@ -73,5 +73,14 @@
     mist = pow(mist, 1.0 + 0.45 * day);
     lit = max(mix(vec3(dot(lit, vec3(0.21, 0.72, 0.07))), lit, 1.0 + 0.06 * day), 0.0);
 #endif
-    gl_FragColor = vec4(lt_view(lt_air(lit, E, mist)), 1.0);
+#if defined(MISTY) && defined(GROUND)
+    // (a low sun seen across bare rock would bleach it)
+    lit = min(lit, c * (LtAmb * 1.5 + LtSun * 1.15));
+#endif
+    lit = lt_air(lit, E, mist);
+#ifdef MISTY
+    // (the tops are lost in the sky behind them)
+    lit = mix(lit, mix(LtSun * 0.12 + LtAmb * 0.58, lt_sky(E), 0.65 * smoothstep(230.0, 420.0, wpos.y)), ms_bank(wpos, d, LtTime));
+#endif
+    gl_FragColor = vec4(lt_view(lit), 1.0);
 }

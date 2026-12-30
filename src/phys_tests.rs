@@ -24,9 +24,6 @@ pub(crate) fn load(name: &str, course: Option<&str>) -> World {
         None => Vec::new(),
         Some(c) => build_gates_for_course(name, c, pal.seed, &pal.course),
     };
-    for g in gates.iter_mut() {
-        g.c.y += island_dome(name, g.c.x, g.c.z);
-    }
     if name == voxel::WORLD {
         let (terr, pad, yaw) = voxel::enter(&mut gates);
         set_active_pad(pad, yaw);
@@ -166,6 +163,9 @@ fn demo(d: &mut Drone, key: &str, gates: &[Gate], terr: &Terrain, last_pitch: f3
     ]
 }
 
+/// So much may one aircraft ask of a map in a frame (`places::work`).
+const MOST_WORK: u64 = 150_000;
+
 /// The demo pilot flies through all gates: seconds from the start, how often
 /// it hit something and the gate it got to.
 fn lap(w: &mut World) -> (f32, usize, usize) {
@@ -178,7 +178,7 @@ thread_local!(static LEFT: std::cell::Cell<f32> = const { std::cell::Cell::new(0
 fn lap_of(class: usize, w: &mut World, swap: bool) -> (f32, usize, usize) {
     let mut s = Sim::new(class, w);
     s.wait(w);
-    let (mut pitch, mut hits, mut stuck) = (0.0, Vec::new(), (0, 0.0));
+    let (mut pitch, mut hits, mut stuck, mut work) = (0.0, Vec::new(), (0, 0.0), 0);
     while s.d.next < w.gates.len() && !s.d.finished && s.time < 400.0 && s.time - stuck.1 < 30.0 {
         let st = demo(&mut s.d, &w.key, &w.gates, &w.terr, pitch);
         pitch = st[0];
@@ -186,7 +186,9 @@ fn lap_of(class: usize, w: &mut World, swap: bool) -> (f32, usize, usize) {
             s.d.soc = 1.0;
         }
         let was = s.d.crash_t;
+        places::work::take();
         s.frame(w, 1.0 / 60.0, st, 0.0, [1.0; 3]);
+        work = work.max(places::work::take());
         if was <= 0.0 && s.d.crash_t > 0.0 {
             hits.push((s.d.next, s.d.pos.round()));
         }
@@ -198,6 +200,8 @@ fn lap_of(class: usize, w: &mut World, swap: bool) -> (f32, usize, usize) {
         println!("  before gate, at: {hits:?}, stopped before {} at {:.0}", s.d.next, s.d.pos);
     }
     LEFT.set(s.d.soc);
+    println!("  work of a frame at most {work}");
+    assert!(work < MOST_WORK || is_wing(class), "{}: {work}", w.key);
     (s.time, hits.len(), s.d.next)
 }
 

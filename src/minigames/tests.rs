@@ -15,6 +15,8 @@ struct Session {
     goals: u32,
     events: u32,
     cost: f64,
+    /// the most that one frame asked of the map
+    work: u64,
 }
 
 impl Session {
@@ -62,7 +64,7 @@ impl Session {
         d.class = 5;
         place_on_pad(&mut d, terr);
         games.place(&mut d, &mp, terr, true);
-        Session { mp, games, crew: Default::default(), land, d, goals: 0, events: 0, cost: 0.0 }
+        Session { mp, games, crew: Default::default(), land, d, goals: 0, events: 0, cost: 0.0, work: 0 }
     }
 
     fn step(&mut self, dt: f32) {
@@ -75,6 +77,7 @@ impl Session {
         }
         let (_, terr, lm, st, obs) = &*self.land;
         let sc = Scene { gates: &[], terr, landmarks: lm, structs: st, obstacles: obs };
+        places::work::take();
         let t0 = std::time::Instant::now();
         let play = self.games.play(&self.mp, &self.d);
         assert!(play.is_some());
@@ -82,6 +85,7 @@ impl Session {
         self.games.heard(&self.crew.out);
         self.games.step(Some(&mut self.mp), &mut self.d, 1, false, dt, 0.0);
         self.cost += t0.elapsed().as_secs_f64();
+        self.work = self.work.max(places::work::take());
         self.mp.send_state(&self.d, 0, F_MENU | F_ON_PAD, [0.0; 3]);
     }
 
@@ -127,7 +131,8 @@ fn bots_play_every_game() {
                     println!("T   {} side {} {} / {}", s.mp.name_of(t.id), t.side, t.score, t.best);
                 }
             }
-            println!("T {:<13} {}: {sum:>5} points, {:>3} events, {} goals, {crashes} crashes, {lost} lost, still {stuck:.0} s, {:.0} us a frame", a.name, LEVELS[level as usize], s.events, s.goals, s.cost / (secs as f64 * 60.0) * 1e6);
+            println!("T {:<13} {}: {sum:>5} points, {:>3} events, {} goals, {crashes} crashes, {lost} lost, still {stuck:.0} s, {:.0} us a frame, work at most {}", a.name, LEVELS[level as usize], s.events, s.goals, s.cost / (secs as f64 * 60.0) * 1e6, s.work);
+            assert!(s.work < 300_000, "{}: {}", a.name, s.work);
             assert_eq!((s.crew.bots.len(), lost), (6, 0));
             goals += s.goals;
             if a.game == BALL {
@@ -199,6 +204,42 @@ fn what_client_and_server_have_in_common() {
         let own = super::rules::arena::LANDS.contains(&a.map) && !a.on_map && GROUND_TEX.iter().any(|g| g.0 == a.map);
         assert!(own || worlds.iter().any(|w| w.world == a.map), "{}", a.name);
     }
+}
+
+/// The land around RIBBON CUTTING was that of a map which has been rebuilt since. It
+/// is still the same: ground, plants, colours, light, weather and sounds.
+#[test]
+fn the_windy_meadow_keeps_its_land() {
+    let a = ARENAS.iter().find(|a| a.name == "WindyMeadow").unwrap();
+    let looks = arena::enter(a.name);
+    assert!(arena::active());
+    places::leave();
+    let mut pal = palette_for(&looks);
+    (pal.open, pal.seed) = (true, course_seed(a.name, "FREESTYLE"));
+    let hash = |v: &mut dyn Iterator<Item = f32>| v.flat_map(|f| f.to_bits().to_le_bytes()).fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    let tex = Texture2D::from_miniquad_texture(miniquad::TextureId::from_raw_id(miniquad::RawId::OpenGl(0)));
+    let (ground, cliffs, terr) = build_terrain(&tex, &tex, &pal);
+    let obs = build_world_obstacles(pal.seed, &pal, &terr, &[], &[], &[], Vec3::ZERO);
+    let drawn = |m: &Mesh| hash(&mut m.vertices.iter().flat_map(|v| [v.position.x, v.position.y, v.position.z, v.uv.x, v.uv.y, v.normal.x, v.normal.y, v.normal.z, v.normal.w]).chain(m.vertices.iter().flat_map(|v| v.color.map(|c| c as f32))));
+    let b = nature::biome(&looks);
+    let light = [pal.sky, pal.ground, pal.cliff, pal.sun_col, pal.haze, pal.sun.to_array(), [pal.fog.0, pal.fog.1, pal.snow as u8 as f32], haze_for(&looks, pal.sky)];
+    let rest = [ground_tile_m(&looks), light::soil(&looks), downwash::loose(&looks), wet_ground(&looks), gust_exposure(pal.kind), shaft_strength(&looks, false, pal.sun, pal.sun), rain_world(&looks) as u8 as f32, facade::homes(&looks) as u8 as f32];
+    let now = format!(
+        "{:016x} {:016x} {:016x} {} {:016x} {:016x} {rest:?} {:?} {:?} {:?} {}",
+        hash(&mut terr.h.iter().copied()),
+        drawn(&ground),
+        drawn(&cliffs),
+        obs.len(),
+        hash(&mut obs.iter().flat_map(|o| [o.p.x, o.p.y, o.p.z, o.r, o.hp, o.sp as u8 as f32])),
+        hash(&mut light.into_iter().flatten()),
+        pal.kind,
+        amb_family(&looks),
+        (b.grass, b.blade, b.fresh, b.dry, b.dryness, b.flowers, b.bushes, b.woods, b.lake, b.water),
+        GROUND_TEX.iter().find(|g| g.0 == looks).unwrap().1,
+    );
+    arena::enter("");
+    println!("{now}");
+    assert_eq!(now, include_str!("meadow.in").trim_end());
 }
 
 #[test]

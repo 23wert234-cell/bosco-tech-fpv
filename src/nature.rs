@@ -67,7 +67,7 @@ pub fn biome(world: &str) -> Biome {
         places::PARIS => b(0.92, 0.15, lush, straw, 0.26, 0.05, 160, 0, 0.0, [0.09, 0.23, 0.15]),
         places::CAMPUS => b(0.80, 0.16, meadow, straw, 0.42, 0.04, 220, 0, 0.0, pond),
         crate::minigames::arena::BOWL => b(1.0, 0.17, meadow, [0.40, 0.46, 0.18], 0.15, 0.04, 90, 110, 48.0, pond),
-        "Fjordland" => b(0.98, 0.42, lush, straw, 0.12, 0.15, 260, 110, 0.0, [0.05, 0.21, 0.28]),
+        crate::minigames::arena::HEATH => b(0.98, 0.42, lush, straw, 0.12, 0.15, 260, 110, 0.0, [0.05, 0.21, 0.28]),
         _ => b(0.6, 0.34, meadow, straw, 0.3, 0.1, 200, 60, 50.0, pond),
     }
 }
@@ -2373,7 +2373,7 @@ mod tests {
     #[test]
     fn trees_fill_their_collision_shape_and_lods_get_cheaper() {
         let t = flat();
-        for w in ["Fjordland", crate::places::FROST, crate::minigames::arena::DUNES] {
+        for w in [crate::minigames::arena::HEATH, crate::places::FROST, crate::minigames::arena::DUNES] {
             let pal = palette_for(w);
             for sp in [Species::Broadleaf, Species::Pine, Species::Palm, Species::DeadTree] {
                 for (x, z) in [(10.0, 20.0), (-55.0, 31.0), (140.0, -90.0)] {
