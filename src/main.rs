@@ -921,6 +921,16 @@ fn texture_later(path: &'static str) -> impl FnOnce() -> Texture2D {
     || Texture2D::from_image(&img())
 }
 
+/// The rock of steep slopes and boulders.
+const CLIFF: &str = "assets/cliff_wall.png";
+
+/// Whether the land of this world is made here, with cliffs. (Of the real
+/// places one has boulders.)
+#[cfg(target_arch = "wasm32")]
+fn needs_cliffs(world: &str) -> bool {
+    !places::is(world) && world != voxel::WORLD
+}
+
 /// The ground texture of a world and its path; keeps `now` if it is the same.
 async fn load_ground(world: &str, now: Option<(&'static str, Texture2D)>) -> (&'static str, Texture2D) {
     let path = GROUND_TEX.iter().find(|g| g.0 == world).map(|g| g.1);
@@ -12483,7 +12493,12 @@ async fn main() {
     gamepad_thread();
     pointer::begin();
     let foliage_img = later(nature::atlas_image);
-    let [end_tex, big_tex, cliff_tex] = ["assets/end_gate.png", "assets/big_gate.png", "assets/cliff_wall.png"].map(texture_later);
+    let [end_tex, big_tex] = ["assets/end_gate.png", "assets/big_gate.png"].map(texture_later);
+    #[cfg(not(target_arch = "wasm32"))]
+    let cliff_tex = texture_later(CLIFF);
+    // the biggest picture of all, and few maps have it: `cliffs_there`
+    #[cfg(target_arch = "wasm32")]
+    let (cliff_tex, mut cliffs_there) = (|| Texture2D::from_image(&Image::gen_image_color(1, 1, GRAY)), false);
     let music = later(|| std::fs::read("assets/audio/music_menu.wav").unwrap_or_else(|_| make_music()));
     let rain = later(make_rain);
     let wall_tex = facade::Surfaces::load();
@@ -17202,6 +17217,15 @@ async fn main() {
         let okey: ObstacleKey = (obstacle_gen, cur_pal.sun, cur_pal.cliff, cur_pal.snow);
         if obstacle_mesh.as_ref().is_none_or(|m| m.key != okey) {
             obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey, &wall_tex));
+        }
+        #[cfg(target_arch = "wasm32")]
+        if !cliffs_there && (needs_cliffs(&cur_pal.world) && terrain.h.len() > 9 || obstacles.iter().any(|o| o.sp == Species::Boulder)) && platform::fetched(CLIFF) {
+            cliffs_there = true;
+            if let Some(img) = std::fs::read(CLIFF).ok().and_then(|b| Image::from_file_with_format(&b, None).ok()) {
+                let gl = unsafe { get_internal_gl() }.quad_context;
+                gl.texture_resize(cliff_tex.raw_miniquad_id(), img.width as u32, img.height as u32, Some(&img.bytes));
+                cliff_tex.set_trilinear_mipmaps();
+            }
         }
         if scatter.as_ref().is_none_or(|m| !m.is_for(obstacle_gen, set_foliage, &cur_pal)) {
             scatter = Some(nature::ScatterMesh::new(

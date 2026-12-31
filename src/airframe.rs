@@ -132,9 +132,18 @@ impl Model {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 macro_rules! baf {
     ($($full:literal $coarse:literal,)*) => {
         [$([include_bytes!(concat!("../assets/models/", $full, ".baf")) as &[u8], include_bytes!(concat!("../assets/models/", $coarse, ".baf"))],)*]
+    };
+}
+/// The page brings the full models itself (web/pack.py): the one in use before
+/// the game starts, the others while it runs. Here it is their address.
+#[cfg(target_arch = "wasm32")]
+macro_rules! baf {
+    ($($full:literal $coarse:literal,)*) => {
+        [$([concat!("assets/models/", $full, ".baf").as_bytes(), include_bytes!(concat!("../assets/models/", $coarse, ".baf")) as &[u8]],)*]
     };
 }
 /// The CAD model of each class of `DRONE_SPECS`, and a coarse one for other
@@ -169,12 +178,23 @@ static FILES: [[&[u8]; 2]; DRONE_SPECS.len()] = baf![
 /// Parsed the first time an aircraft is seen.
 fn parsed(class: usize, coarse: bool) -> Option<&'static Model> {
     static MODELS: [[std::sync::OnceLock<Option<Model>>; 2]; DRONE_SPECS.len()] = [const { [const { std::sync::OnceLock::new() }; 2] }; DRONE_SPECS.len()];
-    MODELS.get(class)?[coarse as usize].get_or_init(|| Model::parse(FILES[class][coarse as usize])).as_ref()
+    MODELS.get(class)?[coarse as usize].get_or_init(|| read(FILES[class][coarse as usize], coarse)).as_ref()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read(file: &[u8], _coarse: bool) -> Option<Model> {
+    Model::parse(file)
+}
+#[cfg(target_arch = "wasm32")]
+fn read(file: &[u8], coarse: bool) -> Option<Model> {
+    if coarse { Model::parse(file) } else { Model::parse(&crate::platform::std::fs::read(std::str::from_utf8(file).ok()?).ok()?) }
 }
 
 /// None draws the built-in procedural airframe.
 pub fn model(class: usize) -> Option<&'static Model> {
-    parsed(class, false)
+    let full = parsed(class, false);
+    // (the line broke before it came)
+    if cfg!(target_arch = "wasm32") && full.is_none() { parsed(class, true) } else { full }
 }
 
 pub fn coarse_model(class: usize) -> Option<&'static Model> {
