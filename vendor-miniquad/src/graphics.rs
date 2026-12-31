@@ -1409,4 +1409,11 @@ pub trait RenderingBackend {
     /// NOTE: num_instances > 1 might be not supported by the GPU (gl2.1 and gles2).
     /// `features.instancing` check is required.
     fn draw(&self, base_element: i32, num_elements: i32, num_instances: i32);
+    /// `draw(first, count, 1)` for every range, in this order; one call to the
+    /// driver where it has one for that.
+    fn draw_ranges(&self, ranges: &[(i32, i32)]) {
+        for &(first, count) in ranges {
+            self.draw(first, count, 1);
+        }
+    }
 }

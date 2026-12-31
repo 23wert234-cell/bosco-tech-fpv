@@ -30,7 +30,30 @@ pub struct Font {
     font: Arc<fontdue::Font>,
     atlas: Arc<Mutex<Atlas>>,
     characters: Arc<Mutex<GlyphMap<(char, u16), CharacterInfo>>>,
+    layouts: Arc<Mutex<Layouts>>,
 }
+
+/// One letter of a text laid out at (0, 0).
+struct Glyph {
+    x: f32,
+    y: f32,
+    kerning: f32,
+    w: f32,
+    h: f32,
+    uv: [f32; 4],
+}
+
+/// Texts of the last frames: most of them stay the same for a while.
+#[derive(Default)]
+struct Layouts {
+    /// size and form of the atlas and the scale they are for
+    of: (u64, f32),
+    made: GlyphMap<u16, GlyphMap<Box<str>, Arc<[Glyph]>>>,
+    count: usize,
+}
+
+/// More than that are forgotten at once.
+const LAYOUTS: usize = 512;
 
 /// World space dimensions of the text, measured by "measure_text" function
 #[derive(Debug, Default, Clone, Copy)]
@@ -79,11 +102,13 @@ impl Font {
             )?),
             characters: Arc::new(Mutex::new(GlyphMap::default())),
             atlas,
+            layouts: Default::default(),
         })
     }
 
     pub(crate) fn set_atlas(&mut self, atlas: Arc<Mutex<Atlas>>) {
         self.atlas = atlas;
+        self.layouts = Default::default();
     }
 
     pub(crate) fn set_characters(
@@ -91,6 +116,7 @@ impl Font {
         characters: Arc<Mutex<GlyphMap<(char, u16), CharacterInfo>>>,
     ) {
         self.characters = characters;
+        self.layouts = Default::default();
     }
 
     pub(crate) fn ascent(&self, font_size: f32) -> f32 {
@@ -157,6 +183,54 @@ impl Font {
         for character in missing {
             self.cache_exact(character, size);
         }
+    }
+
+    /// Where the letters of `text` go, and the texture they are in.
+    fn laid_out(&self, text: &str, size: u16, dpi_scaling: f32) -> (miniquad::TextureId, Arc<[Glyph]>) {
+        let mut layouts = self.layouts.lock().unwrap();
+        let kept = layouts.made.get(&size).and_then(|m| m.get(text)).cloned();
+        if kept.is_none() {
+            self.cache_text(text, size);
+        }
+        let mut atlas = self.atlas.lock().unwrap();
+        let texture = atlas.texture();
+        let of = (atlas.grown(), dpi_scaling);
+        if let Some(glyphs) = kept.filter(|_| layouts.of == of) {
+            return (texture, glyphs);
+        }
+        let characters = self.characters.lock().unwrap();
+        let (tw, th) = get_quad_context().texture_size(texture);
+        let (tw, th) = (tw as f32, th as f32);
+
+        let mut total_width = 0.0;
+        let mut last_character = None;
+        let glyphs: Arc<[Glyph]> = text
+            .chars()
+            .map(|character| {
+                let char_data = &characters[&(character, size)];
+                let kerning_offset = last_character
+                    .and_then(|left| self.font.horizontal_kern(left, character, size as f32 / 32.0))
+                    .unwrap_or(0.0);
+                last_character = Some(character);
+                let rect = atlas.get(char_data.sprite).unwrap().rect;
+                let glyph = Glyph {
+                    x: (char_data.offset_x as f32 + total_width) / dpi_scaling,
+                    y: (-rect.h - char_data.offset_y as f32) / dpi_scaling,
+                    kerning: kerning_offset / dpi_scaling,
+                    w: rect.w / dpi_scaling,
+                    h: rect.h / dpi_scaling,
+                    uv: [rect.x / tw, rect.y / th, (rect.x + rect.w) / tw, (rect.y + rect.h) / th],
+                };
+                total_width += char_data.advance + kerning_offset;
+                glyph
+            })
+            .collect();
+        if layouts.of != of || layouts.count >= LAYOUTS {
+            *layouts = Layouts { of, ..Default::default() };
+        }
+        layouts.made.entry(size).or_default().insert(text.into(), glyphs.clone());
+        layouts.count += 1;
+        (texture, glyphs)
     }
 
     pub(crate) fn get(&self, character: char, size: u16) -> Option<CharacterInfo> {
@@ -366,75 +440,35 @@ pub fn draw_text_copies(text: &str, x: f32, y: f32, font_size: f32, copies: &[(f
         }
         return;
     }
-    font.cache_text(text, size);
 
-    struct Glyph {
-        x: f32,
-        y: f32,
-        kerning: f32,
-        w: f32,
-        h: f32,
-        uv: [f32; 4],
-    }
-
-    let characters = font.characters.lock().unwrap();
-    let mut atlas = font.atlas.lock().unwrap();
-    let texture = atlas.texture();
-    let (tw, th) = get_quad_context().texture_size(texture);
-    let (tw, th) = (tw as f32, th as f32);
-
-    let mut total_width = 0.0;
-    let mut last_character = None;
-    let glyphs: Vec<Glyph> = text
-        .chars()
-        .map(|character| {
-            let char_data = &characters[&(character, size)];
-            let kerning_offset = last_character
-                .and_then(|left| font.font.horizontal_kern(left, character, size as f32 / 32.0))
-                .unwrap_or(0.0);
-            last_character = Some(character);
-            let rect = atlas.get(char_data.sprite).unwrap().rect;
-            let glyph = Glyph {
-                x: (char_data.offset_x as f32 + total_width) / dpi_scaling,
-                y: (-rect.h - char_data.offset_y as f32) / dpi_scaling,
-                kerning: kerning_offset / dpi_scaling,
-                w: rect.w / dpi_scaling,
-                h: rect.h / dpi_scaling,
-                uv: [rect.x / tw, rect.y / th, (rect.x + rect.w) / tw, (rect.y + rect.h) / th],
-            };
-            total_width += char_data.advance + kerning_offset;
-            glyph
-        })
-        .collect();
-    drop((atlas, characters));
-
+    let (texture, glyphs) = font.laid_out(text, size, dpi_scaling);
     let quads = glyphs.len() * copies.len();
-    let mut vertices: Vec<Vertex> = Vec::with_capacity(quads * 4);
-    let mut indices: Vec<u16> = Vec::with_capacity(quads * 6);
-    for &(dx, dy, color) in copies {
-        let (x, y) = (x + dx, y + dy);
-        for g in &glyphs {
-            let (x0, y0) = (g.x + x + g.kerning, g.y + y);
-            // rounded the way draw_texture_ex rotates about its pivot
-            let (x1, y1) = ((x0 + g.w - x0) + x0, (y0 + g.h - y0) + y0);
-            let [u0, v0, u1, v1] = g.uv;
-            let base = vertices.len() as u16;
-            vertices.extend([
-                Vertex::new(x0, y0, 0., u0, v0, color),
-                Vertex::new(x1, y0, 0., u1, v0, color),
-                Vertex::new(x1, y1, 0., u1, v1, color),
-                Vertex::new(x0, y1, 0., u0, v1, color),
-            ]);
-            indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+    if quads == 0 {
+        return;
+    }
+    context.gl.texture(Some(&crate::texture::Texture2D {
+        texture: TextureHandle::Unmanaged(texture),
+    }));
+    context.gl.draw_mode(DrawMode::Triangles);
+    context.gl.fill(quads * 4, quads * 6, |vertices, indices, mut base| {
+        for &(dx, dy, color) in copies {
+            let (x, y) = (x + dx, y + dy);
+            for g in glyphs.iter() {
+                let (x0, y0) = (g.x + x + g.kerning, g.y + y);
+                // rounded the way draw_texture_ex rotates about its pivot
+                let (x1, y1) = ((x0 + g.w - x0) + x0, (y0 + g.h - y0) + y0);
+                let [u0, v0, u1, v1] = g.uv;
+                vertices.extend([
+                    Vertex::new(x0, y0, 0., u0, v0, color),
+                    Vertex::new(x1, y0, 0., u1, v0, color),
+                    Vertex::new(x1, y1, 0., u1, v1, color),
+                    Vertex::new(x0, y1, 0., u0, v1, color),
+                ]);
+                indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+                base += 4;
+            }
         }
-    }
-    if !vertices.is_empty() {
-        context.gl.texture(Some(&crate::texture::Texture2D {
-            texture: TextureHandle::Unmanaged(texture),
-        }));
-        context.gl.draw_mode(DrawMode::Triangles);
-        context.gl.geometry(&vertices, &indices);
-    }
+    });
 }
 
 /// Draw text with custom params such as font, font size and font scale

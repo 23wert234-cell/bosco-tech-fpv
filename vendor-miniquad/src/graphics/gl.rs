@@ -43,6 +43,8 @@ struct ShaderInternal {
     program: GLuint,
     images: Vec<ShaderImage>,
     uniforms: Vec<ShaderUniform>,
+    /// the bytes of all uniforms as the program has them
+    held: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -534,6 +536,9 @@ pub struct GlContext {
     pub(crate) screen_size: Option<(f32, f32)>,
     pub(crate) cache: GlCache,
     pub(crate) info: ContextInfo,
+    /// the driver can draw many ranges at once; what it is told then
+    multi: bool,
+    many: std::cell::RefCell<(Vec<i32>, Vec<*const std::ffi::c_void>)>,
 }
 
 impl Default for GlContext {
@@ -555,7 +560,13 @@ impl GlContext {
             glGenVertexArrays(1, &mut vao as *mut _);
             glBindVertexArray(vao);
             let info = gl_info();
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            let multi = has_multi_draw() && !info.gl_version_string.contains("OpenGL ES");
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+            let multi = false;
             GlContext {
+                multi,
+                many: Default::default(),
                 default_framebuffer,
                 screen_size: None,
                 shaders: ResourceManager::default(),
@@ -661,6 +672,7 @@ fn load_shader_internal(
             program,
             images,
             uniforms,
+            held: Vec::new(),
         })
     }
 }
@@ -1521,21 +1533,16 @@ impl RenderingBackend for GlContext {
             let bindings_image = textures
                 .get(n)
                 .unwrap_or_else(|| panic!("Image count in bindings and shader did not match!"));
-            if let Some(gl_loc) = shader_image.gl_loc {
+            if shader_image.gl_loc.is_some() {
                 let texture = self.textures.get(*bindings_image);
                 let raw = match texture.raw {
                     TextureOrRenderbuffer::Texture(id) => id,
                     TextureOrRenderbuffer::Renderbuffer(id) => id,
                 };
-                // in a browser every call costs, also one that changes nothing
-                #[cfg(target_arch = "wasm32")]
+                // every call costs, also one that changes nothing (which slot
+                // belongs to which picture was said when the shader was made)
                 if self.cache.textures[n].texture != raw {
                     self.cache.bind_texture(n, texture.params.kind.into(), raw);
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                unsafe {
-                    self.cache.bind_texture(n, texture.params.kind.into(), raw);
-                    glUniform1i(gl_loc, n as i32);
                 }
             }
         }
@@ -1613,7 +1620,13 @@ impl RenderingBackend for GlContext {
 
     fn apply_uniforms_from_bytes(&mut self, uniform_ptr: *const u8, size: usize) {
         let pip = &self.pipelines[self.cache.cur_pipeline.unwrap().0];
-        let shader = &self.shaders[pip.shader.0];
+        let shader = &mut self.shaders[pip.shader.0];
+        let new = unsafe { std::slice::from_raw_parts(uniform_ptr, size) };
+        // a program keeps its uniforms: only what is different goes there
+        let first = shader.held.len() != size;
+        if first {
+            shader.held = new.to_vec();
+        }
 
         let mut offset = 0;
 
@@ -1624,6 +1637,16 @@ impl RenderingBackend for GlContext {
                 offset as i32 <= size as i32 - uniform.uniform_type.size() as i32 / 4,
                 "Uniforms struct does not match shader uniforms layout"
             );
+
+            let bytes = uniform.uniform_type.size() * uniform.array_count as usize;
+            let here = offset * 4..offset * 4 + bytes;
+            if !first {
+                if shader.held[here.clone()] == new[here.clone()] {
+                    offset += bytes / 4;
+                    continue;
+                }
+                shader.held[here.clone()].copy_from_slice(&new[here]);
+            }
 
             unsafe {
                 let data = (uniform_ptr as *const f32).add(offset);
@@ -1824,6 +1847,39 @@ impl RenderingBackend for GlContext {
                 (index_type as i32 * base_element) as *mut _,
                 num_instances,
             );
+        }
+    }
+
+    fn draw_ranges(&self, ranges: &[(i32, i32)]) {
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        if self.multi && ranges.len() > 1 {
+            let pip = &self.pipelines[self.cache.cur_pipeline.unwrap().0];
+            let index_type = self.cache.index_type.expect("Unset index buffer type");
+            let (counts, firsts) = &mut *self.many.borrow_mut();
+            counts.clear();
+            firsts.clear();
+            for &(first, count) in ranges {
+                counts.push(count);
+                firsts.push((index_type as usize * first as usize) as *const _);
+            }
+            unsafe {
+                glMultiDrawElements(
+                    pip.params.primitive_type.into(),
+                    counts.as_ptr(),
+                    match index_type {
+                        1 => GL_UNSIGNED_BYTE,
+                        2 => GL_UNSIGNED_SHORT,
+                        4 => GL_UNSIGNED_INT,
+                        _ => panic!("Unsupported index buffer type!"),
+                    },
+                    firsts.as_ptr() as *const _,
+                    counts.len() as i32,
+                );
+            }
+            return;
+        }
+        for &(first, count) in ranges {
+            self.draw(first, count, 1);
         }
     }
 }

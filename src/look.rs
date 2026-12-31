@@ -1722,6 +1722,11 @@ pub fn arrived(_world: &str) -> Option<Arc<places::Place>> {
     None
 }
 
+/// What to draw first, in one number: (what has holes, how far, buffer, place in it).
+fn order(holes: bool, far: usize, p: &Piece) -> u64 {
+    (holes as u64) << 63 | (far as u64).min(0x7ff) << 52 | (p.pack as u64) << 31 | p.runs[0].0 as u64
+}
+
 /// What to draw of the pieces of one buffer, in few calls.
 fn join(of: &[(bool, f32, &Piece)], sees: impl Fn(Vec3, Vec3) -> bool, runs: &mut Vec<(i32, i32)>) {
     runs.clear();
@@ -1785,7 +1790,7 @@ pub fn cast(cam: Vec3, reach: f32, job: usize, lit: &crate::light::Lit, sees: im
             .map(|p| (p.mat == leaves, far(p.by.0, p.by.1) / if low { reach.min(1.0) * if p.mat == leaves { 0.3 } else { 0.6 } } else { reach.min(1.35) }, p))
             .filter(|(_, d, p)| *d >= p.near && *d < p.far)
             .collect();
-        seen.sort_by_key(|(holes, _, p)| (*holes, p.pack, p.runs[0].0));
+        seen.sort_by_cached_key(|(holes, _, p)| order(*holes, 0, p));
         let (mut on, mut runs) = (None, Vec::new());
         for of in seen.chunk_by(|a, b| a.2.pack == b.2.pack) {
             join(of, &sees, &mut runs);
@@ -1883,7 +1888,7 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, lit: &crate::light::Lit, s
             .collect();
         // near ones first, they hide the rest, but whole buffers at a time; what has holes last
         let band = |d: f32| [12.0, 40.0, 130.0].iter().filter(|b| d > **b).count();
-        seen.sort_by_key(|(holes, d, p)| (*holes, if *holes { ((d + 4.0).ln() * 8.0) as usize } else { band(*d) }, p.pack, p.runs[0].0));
+        seen.sort_by_cached_key(|(holes, d, p)| order(*holes, if *holes { ((d + 4.0).ln() * 8.0) as usize } else { band(*d) }, p));
         let mut on = (usize::MAX, 0);
         let mut runs: Vec<(i32, i32)> = Vec::new();
         for of in seen.chunk_by(|a, b| a.2.pack == b.2.pack) {

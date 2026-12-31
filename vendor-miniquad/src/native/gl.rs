@@ -326,6 +326,11 @@ macro_rules! gl_loader {
             }
         )*
 
+        /// Is there a function to draw many ranges at once?
+        pub fn has_multi_draw() -> bool {
+            unsafe { __pfns::glMultiDrawElements.is_some() }
+        }
+
         pub fn load_gl_funcs<T: FnMut(&str) -> Option<unsafe extern "C" fn() -> ()>>(mut getprocaddr: T) {
             $(
                 unsafe {
@@ -530,6 +535,13 @@ gl_loader!(
     fn glViewport(x: GLint, y: GLint, width: GLsizei, height: GLsizei) -> (),
     fn glDeleteBuffers(n: GLsizei, buffers: *const GLuint) -> (),
     fn glDrawArrays(mode: GLenum, first: GLint, count: GLsizei) -> (),
+    fn glMultiDrawElements(
+        mode: GLenum,
+        count: *const GLsizei,
+        type_: GLenum,
+        indices: *const *const ::core::ffi::c_void,
+        drawcount: GLsizei
+    ) -> (),
     fn glDrawElementsInstanced(
         mode: GLenum,
         count: GLsizei,
