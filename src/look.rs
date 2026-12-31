@@ -1901,6 +1901,14 @@ impl Garden {
     }
 }
 
+/// (else an edit right after a new look would find the scene still in use)
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Garden {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 /// The same without threads: in two frames.
 #[cfg(target_arch = "wasm32")]
 #[derive(Default)]

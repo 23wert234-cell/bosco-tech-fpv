@@ -158,6 +158,8 @@ impl GlCache {
     /// What the driver has, compared with what this cache believes.
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub fn compare(&self, program: GLuint, images: &[bool], indices: Option<GLuint>) {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| eprintln!("comparing the gl cache with the driver"));
         let get = |what: GLenum| {
             let mut v = 0;
             unsafe { glGetIntegerv(what, &mut v) };

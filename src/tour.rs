@@ -4,7 +4,8 @@
 //!
 //! `BOSCO_TOUR=map/rt/foliage/grass/view/time/mode,...` (`-` as map: stay, only
 //! the picture settings change), `BOSCO_TOUR_OUT=folder` for the pictures. Nothing of
-//! this happens without the variable.
+//! this happens without the variable. `BOSCO_TOUR_STAY=seconds` flies on for so
+//! long at each stop, with BOSCO_DEMO, to see what many flights leave behind.
 use macroquad::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -31,6 +32,8 @@ pub struct Tour {
     out: Option<String>,
     /// shaders so far
     refused: usize,
+    /// seconds to stay at each stop, if longer than a picture takes; since when
+    stay: Option<(f64, f64)>,
 }
 
 /// Frames at a stop, and how many of them nothing may be loading any more.
@@ -58,13 +61,16 @@ impl Tour {
             std::process::exit(2)
         })?;
         LOUD.store(true, Relaxed);
-        Some(Tour { stops, at: 0, frames: 0, still: 0, out: crate::hook::var("BOSCO_TOUR_OUT").ok(), refused: 0 })
+        Some(Tour { stops, at: 0, frames: 0, still: 0, out: crate::hook::var("BOSCO_TOUR_OUT").ok(), refused: 0, stay: crate::hook::var("BOSCO_TOUR_STAY").ok().and_then(|v| v.parse().ok()).map(|s| (s, 0.0)) })
     }
 
     /// The stop that begins with this frame, if one does.
     pub fn next(&mut self) -> Option<Stop> {
         let new = self.frames == 0;
         self.frames += 1;
+        if let Some(s) = self.stay.as_mut().filter(|_| new) {
+            s.1 = get_time();
+        }
         new.then(|| {
             eprintln!("tour: {} begins {:?}", self.at, self.stops[self.at]);
             self.stops[self.at].clone()
@@ -74,7 +80,7 @@ impl Tour {
     /// Sky, water, leaves and all else that moves by itself stand still, so
     /// two visits show the same.
     pub fn clock(&self) -> f64 {
-        1.0
+        if self.stay.is_some() { get_time() } else { 1.0 }
     }
 
     /// The end of a frame, before it is shown. `loading`: something is still
@@ -88,10 +94,13 @@ impl Tour {
             eprintln!("tour: {n} SHADER FAILED");
             self.refused = refused;
         }
+        if self.stay.is_some_and(|(long, since)| get_time() - since < long) {
+            return;
+        }
         if self.frames < MOST && (self.frames < STAY || self.still < STILL) {
             return;
         }
-        if self.frames >= MOST {
+        if self.frames >= MOST && self.stay.is_none() {
             eprintln!("tour: {n} UNFINISHED after {MOST} frames");
         }
         if let Some(dir) = &self.out {

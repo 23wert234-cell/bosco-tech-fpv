@@ -144,6 +144,12 @@ millisecond in a fragment shader, a quarter of what is written on it.
 
 ## For a new place or world
 
+- `BOSCO_SHADER_CHECK=1` has the driver make every shader of every map, step
+  and preset, and ends with 1 if it refused one (`src/shaders.rs`). The test of
+  the AppImage runs it. Without it a refused shader only means a missing thing.
+- `BOSCO_GL_CHECK=1` compares what the drawing library believes of the driver
+  with the driver at each draw, slowly. Raw OpenGL belongs into `run_gl`, after
+  which the library puts its state back.
 - The shared light needs nothing. A new shader needs an ending in
   `src/light/`, a `Kind` and `lit.apply` before it draws.
 - Meshes that throw shadows have to be drawn in the loop over `jobs` in
