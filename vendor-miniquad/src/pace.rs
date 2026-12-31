@@ -53,6 +53,23 @@ pub fn set_swap_interval(n: i32) -> bool {
     SET.lock().unwrap().as_ref().is_some_and(|h| (h.0)(n))
 }
 
+static REST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// Wait until then once the frame that is being made is on the screen: before
+/// the next one reads its input, so that this makes nothing older. Only counts
+/// for one frame.
+pub fn rest_until(t: std::time::Instant) {
+    *REST.lock().unwrap() = Some(t);
+}
+
+/// For the platforms: a frame was handed to the screen.
+pub fn shown() {
+    let until = REST.lock().unwrap().take();
+    if let Some(left) = until.and_then(|t| t.checked_duration_since(std::time::Instant::now())) {
+        std::thread::sleep(left);
+    }
+}
+
 /// Refreshes per second of the screen most of the window is on. Only for the
 /// thread of the game.
 pub fn screen_hz() -> Option<f32> {

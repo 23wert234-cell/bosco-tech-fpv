@@ -10220,9 +10220,9 @@ struct Looks {
 }
 
 impl Looks {
-    fn load(noise: &Texture2D, lit: bool) -> Looks {
+    fn load(noise: &Texture2D, fog: Option<Material>, lit: bool) -> Looks {
         Looks {
-            fog: load_fog_material(noise, Fog::Things, lit),
+            fog,
             wall: load_fog_material(noise, Fog::Wall, lit),
             ground: load_fog_material(noise, Fog::Ground, lit),
             water: nature::load_water_material(noise, lit),
@@ -10759,12 +10759,6 @@ fn puff_image() -> Image {
         }
     }
     img
-}
-
-fn make_puff_texture() -> Texture2D {
-    let t = Texture2D::from_image(&puff_image());
-    t.set_trilinear_mipmaps();
-    t
 }
 
 fn make_cloud_texture(soft: bool) -> Texture2D {
@@ -12493,6 +12487,7 @@ async fn main() {
     let music = later(|| std::fs::read("assets/audio/music_menu.wav").unwrap_or_else(|_| make_music()));
     let rain = later(make_rain);
     let wall_tex = facade::Surfaces::load();
+    let (puff_img, range_img, booms) = (later(puff_image), later(backdrop::detail_image), later(boom::sounds));
     let ambience = [
         AmbFamily::Rural,
         AmbFamily::City,
@@ -12505,10 +12500,11 @@ async fn main() {
     .map(|fam| later(move || make_amb(fam)));
     let (end_tex, big_tex, cliff_tex) = (end_tex(), big_tex(), cliff_tex());
     // soft cloud puffs for the drifting billboard layer (issue #80)
-    let puff_tex = make_puff_texture();
-    let cloud_tex = make_cloud_texture(false);
-    let mut soft_cloud_tex: Option<Texture2D> = None;
-    let range_tex = Texture2D::from_image(&backdrop::detail_image());
+    let puff_tex = Texture2D::from_image(&puff_img());
+    puff_tex.set_trilinear_mipmaps();
+    // hard and soft ones, each when it is first seen
+    let mut cloud_tex: [Option<Texture2D>; 2] = [None, None];
+    let range_tex = Texture2D::from_image(&range_img());
     range_tex.set_trilinear_mipmaps();
     set_repeat(&range_tex);
     let foliage_tex = Texture2D::from_image(&foliage_img());
@@ -12524,7 +12520,9 @@ async fn main() {
     let shaft_mat = load_shaft_material();
     // world material with distance fog (issue #15), atmospheric sky shader, and wind-swaying foliage shader
     let noise_tex = noise_texture();
-    let old_looks = Looks::load(&noise_tex, false);
+    // (the gates have the first one in every light; the others are for LIGHTING OFF)
+    let old_fog = load_fog_material(&noise_tex, Fog::Things, false);
+    let mut old_looks: Option<Looks> = None;
     let mut lit_looks: Option<Looks> = None;
     // things and ground of an arena, for the light they were made for
     let mut arena_looks: Option<(bool, [Option<Material>; 2])> = None;
@@ -12792,7 +12790,7 @@ async fn main() {
             net::NetClient::solo(v.get(2).unwrap_or(&""), bots, level as u8, &mp_profile.name, craft)
         });
     }
-    let mut explosions = boom::Fx::load().await;
+    let mut explosions = boom::Fx::load(booms()).await;
     let mut cockpit = alarms::Alarms::load().await;
     let mut blast_cam: Option<BlastCam> = None;
     let mut chase_yaw = 0.0f32;
@@ -17097,7 +17095,10 @@ async fn main() {
                     WIND_PRESET_MULT[wind_preset],
                     SUN.with(|s| s.get()),
                     backdrop::cloud_tint(&cur_pal),
-                    if light::ON && light::level(set_rt) > 0 { soft_cloud_tex.get_or_insert_with(|| make_cloud_texture(true)) } else { &cloud_tex },
+                    {
+                        let soft = light::ON && light::level(set_rt) > 0;
+                        cloud_tex[soft as usize].get_or_insert_with(|| make_cloud_texture(soft))
+                    },
                     &frustum,
                 ));
             }
@@ -17190,7 +17191,7 @@ async fn main() {
         }
         let mut lights = light::level(set_rt);
         if lights > 0 && lit_looks.is_none() {
-            lit_looks = Some(Looks::load(&noise_tex, true));
+            lit_looks = Some(Looks::load(&noise_tex, load_fog_material(&noise_tex, Fog::Things, true), true));
             voxel::light_up(&mut blocks);
         }
         if lit_looks.as_ref().is_some_and(|l| l.all().count() < 7) {
@@ -17304,8 +17305,11 @@ async fn main() {
                 }
             }
         }
-        let gate_mat = &old_looks.fog;
-        let looks = if lit.active() { lit_looks.as_ref().unwrap_or(&old_looks) } else { &old_looks };
+        let gate_mat = &old_fog;
+        let looks = match &lit_looks {
+            Some(l) if lit.active() => l,
+            _ => old_looks.get_or_insert_with(|| Looks::load(&noise_tex, old_fog.clone(), false)),
+        };
         let (fog_mat, wall_mat, ground_mat, water_mat, sky_mat, foliage_mat) = (&looks.fog, &looks.wall, &looks.ground, &looks.water, &looks.sky, &looks.foliage);
         let of_arena = games.site().is_some().then_some(lit.active());
         if arena_looks.as_ref().map(|l| l.0) != of_arena {
@@ -17355,7 +17359,7 @@ async fn main() {
         }
         let terrain_tag = 1.0 / ground_tile_m(&cur_pal.world).max(1.0);
         let (boom_at, boom_col) = explosions.light(cam.position, set_night, boom::prefs().soft);
-        for (m, tag) in [(old_looks.fog.as_ref(), 0.0), (fog_mat.as_ref(), 0.0), (wall_mat.as_ref(), 0.0), (*ground_mat, terrain_tag), (arena_mat, games.site().map_or(0.0, |s| s.at.at[1]))] {
+        for (m, tag) in [(old_fog.as_ref(), 0.0), (fog_mat.as_ref(), 0.0), (wall_mat.as_ref(), 0.0), (*ground_mat, terrain_tag), (arena_mat, games.site().map_or(0.0, |s| s.at.at[1]))] {
             let Some(m) = m else { continue };
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", haze);
@@ -20004,11 +20008,21 @@ async fn main() {
             }
         }
         let unseen = pace.unseen(online, since_last);
-        pace.frame(set_vsync && !unseen, menu);
+        let ui = menu || paused || cal_phase > 0;
+        pace.frame(set_vsync && !unseen, ui);
         #[cfg(not(target_arch = "wasm32"))]
-        let cap = pace.cap(FPS_CAPS[set_fps]);
-        #[cfg(not(target_arch = "wasm32"))]
-        let rest = pace.rest(std::time::Instant::now(), cap, set_vsync);
+        let rest = {
+            let recorded = tour.is_some() || recorder.time().is_some() || set_replay != 0;
+            let still = pace::Pace::still(ui, online, recorded, miniquad::window::minimized());
+            let now = std::time::Instant::now();
+            let rest = pace.rest(now, pace.cap(FPS_CAPS[set_fps], still), set_vsync);
+            if still.is_some() {
+                miniquad::pace::rest_until(now + rest);
+                std::time::Duration::ZERO
+            } else {
+                rest
+            }
+        };
         // (sleeping in a browser means the first refresh after that time)
         #[cfg(target_arch = "wasm32")]
         let rest = match FPS_CAPS[set_fps] {
