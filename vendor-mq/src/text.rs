@@ -240,13 +240,6 @@ impl Font {
             .get(&(character, exact(size as f32)))
             .cloned()
     }
-    /// Returns whether the character has been cached
-    pub(crate) fn contains(&self, character: char, size: u16) -> bool {
-        self.characters
-            .lock()
-            .unwrap()
-            .contains_key(&(character, exact(size as f32)))
-    }
 
     pub(crate) fn measure_text(
         &self,
