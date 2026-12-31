@@ -1023,19 +1023,16 @@ impl Fx {
         }
     }
 
-    pub async fn load() -> Fx {
+    /// `sounds`: from [`sounds`], which takes a while.
+    pub async fn load(sounds: Vec<Vec<u8>>) -> Fx {
         let mut fx = Fx::new();
         fx.rng ^= (macroquad::miniquad::date::now() * 1000.0) as u32 | 1;
         // dev hooks: they replace the choice from the menu
         fx.forced = ["BOSCO_BOOM", "BOSCO_BOOM_SIZE", "BOSCO_BOOM_PARTS"]
             .map(|n| crate::hook::var(n).ok().and_then(|v| v.split(',').next()?.trim().parse().ok()));
         fx.gfx = Gfx::new();
-        for k in 0..KINDS as u8 {
-            fx.sounds.push(match k {
-                // its sound is the crash itself, as it always was
-                CLASSIC => None,
-                _ => macroquad::audio::load_sound_from_bytes(&sound(k)).await.ok(),
-            });
+        for wav in sounds {
+            fx.sounds.push(if wav.is_empty() { None } else { macroquad::audio::load_sound_from_bytes(&wav).await.ok() });
         }
         fx
     }
@@ -2216,6 +2213,11 @@ impl Synth {
     }
 }
 
+/// Of every kind; CLASSIC has none: its sound is the crash itself, as it always was.
+pub fn sounds() -> Vec<Vec<u8>> {
+    (0..KINDS as u8).map(|k| if k == CLASSIC { Vec::new() } else { sound(k) }).collect()
+}
+
 fn sound(kind: u8) -> Vec<u8> {
     let secs = [0.0, 5.0, 3.0, 1.4, 2.8, 3.2, 1.8, 1.3, 1.2][kind as usize];
     let n = (secs * 22050.0) as usize;
@@ -2412,6 +2414,12 @@ impl Fx {
         let text = format!("{}  ·  {}  ·  {}", name(pv.showing), SIZE_NAMES[p.size as usize], QUALITY_TIER_NAMES[p.parts as usize]);
         draw_text(&text, x + 12.0, y + 20.0, 17.0, green);
     }
+}
+
+/// For `shaders::check`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn check() {
+    Gfx::new();
 }
 
 #[cfg(test)]

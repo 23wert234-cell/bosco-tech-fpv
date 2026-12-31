@@ -154,7 +154,9 @@ such port, so there the game plays on the server of the page,
   screen and gets the taps back (`src/touch.rs`). Presets for controllers and
   radios are in `src/pads.rs`. `node --test web/touch.test.js` tests the sums.
 - `web/pack.py` puts what the menu needs into one pack; ground textures and
-  heights load with their world, sounds in the background.
+  heights load with their world, the rock only with worlds that have cliffs.
+  The aircraft in use comes with the game, the others and the sounds in the
+  background. With `brotli` installed the program is packed that way as well.
 - Settings, records and ghosts are in `localStorage` as `bosco:<file>`.
 
 `?debug` prints the game's messages to the console and fills

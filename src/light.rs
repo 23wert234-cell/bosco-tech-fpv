@@ -792,39 +792,144 @@ pub fn soil(world: &str) -> f32 {
     }
 }
 
-/// Watches the first seconds of flying. If they are too slow, the light goes
-/// down a step and the watch starts over; it never goes up by itself, and a
-/// choice in the menu ends it.
+/// What one frame of flying tells the watch.
+pub struct Flown<'a> {
+    pub dt: f32,
+    /// milliseconds of work in it, of whoever worked longest; none: not known
+    pub work: Option<f32>,
+    /// steps that are left to go down
+    pub level: usize,
+    /// most frames that can come, 0: no limit
+    pub cap: u32,
+    pub map: &'a str,
+    /// a race or a recording runs: no step that may hold up the picture
+    pub busy: bool,
+}
+
+/// AUTO: watches how fast the game flies. On every map the first seconds
+/// count; later it takes three slow spells in a row. Then the light goes down a
+/// step, and the watch starts over. What it took it gives back, a step at the
+/// start of a map and once for each map, if there was plenty of room before:
+/// new light may have to be compiled, and that belongs into the loading.
 #[derive(Default)]
 pub struct Watch {
     time: f32,
     frames: u32,
+    work: Vec<f32>,
+    /// the first seconds of this map, or of a step, are over and were fast
+    settled: bool,
+    slow: u32,
+    roomy: u32,
+    /// a step down that waits for the end of a race
+    due: bool,
+    /// the map that had plenty of room with what is set now
+    room: Option<String>,
+    /// maps that were too slow once, and those that got a step back
+    heavy: Vec<String>,
+    raised: Vec<String>,
 }
 
 impl Watch {
     const WARM: f32 = 2.0;
     const LONG: f32 = 5.0;
+    /// so many slow spells in a row later in a flight
+    const SLOW: u32 = 3;
+    /// so many in a row have to have room, and no more than this share of the
+    /// time of a frame may be work: a step up takes up to twice the time
+    const ROOMY: u32 = 4;
+    const SHARE: f32 = 0.4;
 
-    /// One frame of flying took `dt`; true if the light should go down.
-    pub fn slow(&mut self, dt: f32, level: usize, cap: u32) -> bool {
-        if !ON || level == 0 {
+    /// After one frame of flying: true if the light should go down now.
+    pub fn frame(&mut self, f: &Flown) -> bool {
+        // (a hitch while something loads says nothing)
+        if !ON || f.dt >= 0.5 {
             return false;
         }
-        // (a hitch while something loads says nothing)
-        if self.time < Self::WARM + Self::LONG && dt < 0.5 {
-            self.time += dt;
-            self.frames += (self.time > Self::WARM) as u32;
-        } else if self.time < 1e6 && self.frames > 0 {
-            let want = if cap > 0 { cap.min(60) } else { 60 } as f32 * 0.88;
-            let fps = self.frames as f32 / Self::LONG;
-            self.frames = 0;
-            self.time = if fps < want { 0.0 } else { 1e6 };
-            if fps < want {
-                eprintln!("light: {fps:.0} FPS, one step down");
-                return true;
-            }
+        self.time += f.dt;
+        if self.time > Self::WARM {
+            self.frames += 1;
+            self.work.push(f.work.unwrap_or(f.dt * 1000.0));
         }
-        false
+        if self.time >= Self::WARM + Self::LONG {
+            self.judge(f);
+        }
+        if !self.due || f.level == 0 || self.settled && f.busy {
+            return false;
+        }
+        if !self.heavy.iter().any(|m| m == f.map) {
+            self.heavy.push(f.map.to_string());
+        }
+        self.over();
+        self.room = None;
+        true
+    }
+
+    fn judge(&mut self, f: &Flown) {
+        let most = if f.cap > 0 { f.cap.min(60) } else { 60 } as f32;
+        let fps = self.frames as f32 / (self.time - Self::WARM);
+        let slow = fps < most * 0.88;
+        self.slow = if slow { self.slow + 1 } else { 0 };
+        self.due = self.slow >= if self.settled { Self::SLOW } else { 1 };
+        if self.due && f.level > 0 {
+            eprintln!("light: {fps:.0} FPS, one step down");
+        }
+        self.settled |= !slow;
+        // nearly all frames, not the mean: the long ones are what one sees
+        self.work.sort_by(f32::total_cmp);
+        let long = self.work.get(self.work.len() * 9 / 10).copied().unwrap_or(f32::MAX);
+        self.roomy = if !slow && long < 1000.0 / most * Self::SHARE { self.roomy + 1 } else { 0 };
+        if self.roomy >= Self::ROOMY {
+            self.room = Some(f.map.to_string());
+        } else if self.roomy == 0 {
+            self.room = None;
+        }
+        (self.time, self.frames) = (Self::WARM, 0);
+        self.work.clear();
+    }
+
+    /// Asks anew from here on; what it knows of the maps stays.
+    fn over(&mut self) {
+        *self = Watch { room: self.room.take(), heavy: std::mem::take(&mut self.heavy), raised: std::mem::take(&mut self.raised), ..Default::default() };
+    }
+
+    /// Nobody flies: what was begun does not count.
+    pub fn rest(&mut self) {
+        self.time = self.time.min(Self::WARM);
+        self.frames = 0;
+        self.work.clear();
+    }
+
+    /// A map begins. True if a step may be given back; `free`: it is flown
+    /// alone and for fun, so that a map not measured yet may be tried.
+    pub fn begin(&mut self, map: &str, free: bool) -> bool {
+        self.over();
+        let known = |l: &[String]| l.iter().any(|m| m == map);
+        let same = self.room.as_deref() == Some(map);
+        !known(&self.raised) && (same || free && self.room.is_some() && !known(&self.heavy))
+    }
+
+    /// The step was given back.
+    pub fn raised(&mut self, map: &str) {
+        self.raised.push(map.to_string());
+        self.room = None;
+    }
+}
+
+/// The step down from (light, render scale): fewer dots only when there is no
+/// light left to save on. `own` keeps what the player had.
+pub fn step_down(now: (usize, usize), own: &mut [usize; 2]) -> (usize, usize) {
+    if own[0] < now.0 || own[1] < now.1 {
+        *own = [now.0, now.1];
+    }
+    if level(now.0) > 0 { (now.0 - 1, now.1) } else { (now.0, 0) }
+}
+
+/// And back the same way, never above what the player had.
+pub fn step_up(now: (usize, usize), own: [usize; 2]) -> Option<(usize, usize)> {
+    if now.1 < own[1] {
+        Some((now.0, own[1]))
+    } else {
+        (now.0 < own[0]).then_some((now.0 + 1, now.1))
     }
 }
 
@@ -992,6 +1097,12 @@ fn card() -> Arc<std::sync::Mutex<String>> {
     name
 }
 
+/// For `shaders::check`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn check() {
+    Lit::new().prepare(1);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1046,23 +1157,162 @@ mod tests {
         }
     }
 
+    /// A computer for the watch: milliseconds of its card for each step of the
+    /// light on an easy map at full render scale, and its screen.
+    struct Pc {
+        ms: [f32; 4],
+        hz: f32,
+        /// whether it tells how long the card works
+        tells: bool,
+        now: (usize, usize),
+        own: [usize; 2],
+        watch: Watch,
+    }
+
+    impl Pc {
+        fn new(ms: [f32; 4], tells: bool) -> Pc {
+            Pc { ms, hz: 60.0, tells, now: (2, 1), own: [0, 0], watch: Watch::default() }
+        }
+
+        fn begin(&mut self, map: &str, free: bool) -> bool {
+            let up = self.watch.begin(map, free);
+            let up = step_up(self.now, self.own).filter(|_| up);
+            if let Some(n) = up {
+                self.now = n;
+                self.watch.raised(map);
+            }
+            up.is_some()
+        }
+
+        /// Flies `secs`; the map takes `heavy` times as long. Steps down.
+        fn fly(&mut self, map: &str, heavy: f32, secs: f32, busy: bool) -> usize {
+            let (mut t, mut n) = (0.0, 0);
+            while t < secs {
+                let work = self.ms[level(self.now.0)] * heavy * [0.62, 1.0][self.now.1];
+                let dt = (work / 1000.0).max(1.0 / self.hz);
+                t += dt;
+                let left = level(self.now.0) + (self.now.1 == 1) as usize;
+                if self.watch.frame(&Flown { dt, work: self.tells.then_some(work), level: left, cap: self.hz as u32, map, busy }) {
+                    self.now = step_down(self.now, &mut self.own);
+                    n += 1;
+                }
+            }
+            n
+        }
+    }
+
     #[test]
-    fn a_slow_start_goes_down_one_step_at_a_time() {
-        let run = |fps: f32, secs: f32| {
-            let mut w = Watch::default();
-            (0..(secs * fps) as usize).filter(|_| w.slow(1.0 / fps, 2, 0)).count()
-        };
-        assert_eq!(run(60.0, 60.0), 0);
-        assert_eq!(run(30.0, 7.5), 1);
-        assert_eq!(run(30.0, 15.0), 2);
-        // fast once: no more questions
+    fn a_strong_computer_is_left_alone() {
+        let mut pc = Pc::new([1.0, 3.0, 4.0, 5.0], true);
+        for map in ["a", "b", "a", "c"] {
+            assert!(!pc.begin(map, true));
+            assert_eq!(pc.fly(map, 1.5, 120.0, false), 0);
+        }
+        assert_eq!((pc.now, pc.own), ((2, 1), [0, 0]));
+    }
+
+    #[test]
+    fn a_weak_computer_goes_down_one_step_at_a_time() {
+        let mut pc = Pc::new([22.0, 35.0, 45.0, 60.0], true);
+        pc.begin("a", true);
+        assert_eq!(pc.fly("a", 1.0, 7.5, false), 1);
+        assert_eq!(pc.now, (1, 1));
+        assert_eq!(pc.fly("a", 1.0, 7.5, false), 1);
+        assert_eq!(pc.now, (1, 0));
+        // it just manages now, so nothing comes back, wherever it flies
+        for map in ["a", "b", "a", "b", "c"] {
+            assert!(!pc.begin(map, true));
+            assert_eq!(pc.fly(map, 1.0, 60.0, false), 0);
+        }
+        assert_eq!(pc.own, [2, 1]);
+    }
+
+    #[test]
+    fn a_heavy_map_later_is_noticed_and_an_easy_one_gives_the_light_back() {
+        for tells in [true, false] {
+            let mut pc = Pc::new([2.0, 9.0, 12.0, 15.0], tells);
+            pc.begin("easy", true);
+            assert_eq!(pc.fly("easy", 1.0, 60.0, false), 0);
+            pc.begin("heavy", true);
+            assert_eq!(pc.fly("heavy", 3.0, 60.0, false), 1);
+            // (a computer that tells nothing is never sure of its room at 60 Hz)
+            assert_eq!(pc.begin("easy", true), tells);
+            assert_eq!(pc.now.0, if tells { 2 } else { 1 });
+            assert_eq!(pc.fly("easy", 1.0, 120.0, false), 0);
+            // and the heavy one is known by now: it goes down there, and stays
+            pc.begin("heavy", true);
+            assert_eq!(pc.fly("heavy", 3.0, 60.0, false), tells as usize);
+        }
+    }
+
+    #[test]
+    fn it_does_not_swing() {
+        // a card that has plenty of room without the light and far too little with it
+        let mut pc = Pc::new([4.0, 25.0, 30.0, 35.0], true);
+        let (mut up, mut down) = (0, 0);
+        for k in 0..30 {
+            let map = ["a", "b", "c"][k % 3];
+            up += pc.begin(map, true) as usize;
+            down += pc.fly(map, 1.0, 60.0, false);
+        }
+        assert!(up <= 3 && down <= 4, "{up} up, {down} down");
+        assert_eq!(pc.now, (1, 1));
+    }
+
+    #[test]
+    fn a_long_slow_spell_counts_and_a_short_one_does_not() {
+        let mut pc = Pc::new([4.0, 10.0, 12.0, 14.0], true);
+        pc.begin("a", true);
+        assert_eq!(pc.fly("a", 1.0, 60.0, false), 0);
+        for _ in 0..5 {
+            assert_eq!(pc.fly("a", 3.0, 8.0, false), 0);
+            assert_eq!(pc.fly("a", 1.0, 12.0, false), 0);
+        }
+        // not in the middle of a race or a recording, but right after it
+        assert_eq!(pc.fly("a", 3.0, 60.0, true), 0);
+        assert_eq!(pc.fly("a", 3.0, 0.2, false), 1);
+        // a spell that is over by then is forgotten
+        let mut pc = Pc::new([4.0, 10.0, 12.0, 14.0], true);
+        assert_eq!(pc.fly("a", 1.0, 20.0, true) + pc.fly("a", 3.0, 40.0, true) + pc.fly("a", 1.0, 12.0, true) + pc.fly("a", 1.0, 30.0, false), 0);
+    }
+
+    #[test]
+    fn a_race_only_gets_light_back_on_a_map_that_was_measured() {
+        let mut pc = Pc::new([3.0, 9.0, 12.0, 15.0], true);
+        (pc.now, pc.own) = ((1, 1), [2, 1]);
+        assert!(!pc.begin("a", false), "nothing is known yet");
+        pc.fly("a", 1.0, 15.0, true);
+        assert!(!pc.begin("a", false), "15 seconds are too few");
+        pc.fly("a", 1.0, 40.0, true);
+        assert!(!pc.begin("b", false));
+        pc.fly("a", 1.0, 40.0, true);
+        assert!(pc.begin("a", false));
+        assert_eq!(pc.now, (2, 1));
+        assert!(!pc.begin("a", true), "all is as the player had it");
+    }
+
+    #[test]
+    fn a_step_back_never_goes_above_what_the_player_had() {
+        let (mut now, mut own) = ((3, 1), [0, 0]);
+        let mut seen = vec![now];
+        for _ in 0..3 {
+            now = step_down(now, &mut own);
+            seen.push(now);
+        }
+        assert_eq!(seen, [(3, 1), (2, 1), (1, 1), (1, 0)]);
+        assert_eq!(own, [3, 1]);
+        while let Some(n) = step_up(now, own) {
+            now = n;
+            assert_eq!(seen.iter().rev().find(|s| **s == n), Some(&n));
+        }
+        assert_eq!(now, (3, 1));
+        // LOW or 0.75x of one's own choice is no step of the watch
+        assert_eq!(step_up((1, 0), [0, 0]), None);
+        // a cap of 30 is no slowness
         let mut w = Watch::default();
-        (0..600).for_each(|_| assert!(!w.slow(1.0 / 60.0, 1, 0)));
-        assert!((0..600).all(|_| !w.slow(1.0 / 20.0, 1, 0)));
-        // a cap of 30 is no slowness, and the old look has no step below
-        let mut w = Watch::default();
-        assert!((0..600).all(|_| !w.slow(1.0 / 30.0, 1, 30)));
-        assert!((0..600).all(|_| !w.slow(1.0 / 9.0, 0, 0)));
+        assert!((0..600).all(|_| !w.frame(&Flown { dt: 1.0 / 30.0, work: None, level: 1, cap: 30, map: "a", busy: false })));
+        // and with no step left there is nothing to do
+        assert!((0..600).all(|_| !w.frame(&Flown { dt: 1.0 / 9.0, work: None, level: 0, cap: 0, map: "a", busy: false })));
     }
 
     #[test]

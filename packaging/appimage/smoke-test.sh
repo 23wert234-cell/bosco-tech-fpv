@@ -15,6 +15,14 @@ if [ "$status" -ne 124 ] || [ "$frames" -lt 5 ]; then
     grep -v '^stats frame' "$LOG" | tail -40
     exit 1
 fi
+# every shader of every map and LIGHTING step has to compile and link
+status=0
+BOSCO_SHADER_CHECK=1 timeout 1200 xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX" "$APP" >"$LOG.shaders" 2>&1 || status=$?
+grep '^shaders:' "$LOG.shaders" || true
+if [ "$status" -ne 0 ]; then
+    tail -40 "$LOG.shaders"
+    exit 1
+fi
 if grep 'look: no prop' "$LOG" | sort -u | grep .; then
     echo "files are missing in the package"
     exit 1

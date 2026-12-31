@@ -80,7 +80,12 @@
     lit = lt_air(lit, E, mist);
 #ifdef MISTY
     // (the tops are lost in the sky behind them)
-    lit = mix(lit, mix(LtSun * 0.12 + LtAmb * 0.58, lt_sky(E), 0.65 * smoothstep(230.0, 420.0, wpos.y)), ms_bank(wpos, d, LtTime));
+    float bank = ms_bank(wpos, d, LtTime);
+    if (bank > 0.0) {
+        vec3 in_it = LtSun * 0.12 + LtAmb * 0.58;
+        if (wpos.y > 230.0) in_it = mix(in_it, lt_sky(E), 0.65 * smoothstep(230.0, 420.0, wpos.y));
+        lit = mix(lit, in_it, bank);
+    }
 #endif
     gl_FragColor = vec4(lt_view(lit), 1.0);
 }

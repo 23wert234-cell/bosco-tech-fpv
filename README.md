@@ -352,7 +352,8 @@ and shows the card in use. If you set `__NV_PRIME_RENDER_OFFLOAD`,
 
 **LIGHTING** sets light, shadows, reflections and surfaces: LOW is the old
 look, MEDIUM the default, HIGH and ULTRA are for strong cards. If the game runs
-too slowly it goes down a step and says so; LOWER IF SLOW turns that off.
+too slowly it goes down a step and says so, and comes back at the start of a map
+when there is plenty of room; LOWER IF SLOW turns that off.
 `cargo run --release -- --benchmark` measures every step on your machine in
 about a minute and writes `benchmark.txt`. The website keeps the old look.
 [More on the light](docs/LIGHT.md).

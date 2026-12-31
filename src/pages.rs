@@ -252,7 +252,7 @@ const PAGES: [(usize, &[Row]); 9] = [
         row(Set::RenderScale, "SPEED", "RENDER SCALE", "how sharp the picture is. Less than 1.00x is faster, more is smoother."),
         row(Set::MaxFps, "", "MAX FPS", "the most pictures a second. Fewer keep the computer cool and quiet."),
         row(Set::Vsync, "", "VSYNC", "waits for the screen, so that the picture does not tear."),
-        row(Set::LowerIfSlow, "", "LOWER IF SLOW", "the game may lower LIGHTING by itself when it runs slowly."),
+        row(Set::LowerIfSlow, "", "LOWER IF SLOW", "the game may lower LIGHTING when it runs slowly, and later bring yours back."),
         row(Set::Card, "", "GRAPHICS CARD", "which one draws the game, on a laptop with two."),
     ]),
     (CAMERA, &[
@@ -489,12 +489,12 @@ impl Opts {
                     3 => (2, 3, 3, 4, 2, 3, 3),
                     _ => (2, 4, 3, 4, 2, 3, 3),
                 };
-                self.rt_auto = Some(false);
+                (self.rt_auto, self.own_light) = (Some(false), [0, 0]);
                 self.boom.parts = self.gfx_preset.min(3) as u8;
             }
             Set::Lighting => {
                 up(&mut self.rt, RT_QUALITY_NAMES.len());
-                self.rt_auto = Some(false);
+                (self.rt_auto, self.own_light) = (Some(false), [0, 0]);
             }
             Set::Trees => up(&mut self.foliage_q, QUALITY_TIER_NAMES.len()),
             Set::Grass => up(&mut self.grass_q, nature::GRASS_NAMES.len()),
@@ -504,11 +504,11 @@ impl Opts {
             Set::ViewDistance => up(&mut self.view_dist, VIEW_DIST_NAMES.len()),
             Set::RenderScale => {
                 up(&mut self.rscale, RENDER_SCALES.len());
-                self.rt_auto = Some(false);
+                (self.rt_auto, self.own_light) = (Some(false), [0, 0]);
             }
             Set::MaxFps => up(&mut self.fps_cap, FPS_CAPS.len()),
             Set::Vsync => self.vsync ^= pace::free(),
-            Set::LowerIfSlow => self.rt_auto = Some(self.rt_auto != Some(true) && light::ON),
+            Set::LowerIfSlow => (self.rt_auto, self.own_light) = (Some(self.rt_auto != Some(true) && light::ON), [0, 0]),
             Set::Card => gpu::cycle(),
             Set::Fov => up(&mut self.fov, FOV_LEVELS.len()),
             Set::DynamicFov => self.dyn_fov ^= true,
