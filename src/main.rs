@@ -5,7 +5,7 @@
 // battery sag, FPV camera, gates, HUD.
 use macroquad::prelude::*;
 use std::sync::Mutex;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_os = "windows")]
 use std::time::Duration;
 
 #[cfg(target_arch = "wasm32")]
@@ -13,6 +13,8 @@ use std::time::Duration;
 mod platform;
 #[cfg(target_arch = "wasm32")]
 use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
+#[cfg(not(target_arch = "wasm32"))]
+mod devices;
 
 mod aero;
 mod airframe;
@@ -2066,8 +2068,8 @@ fn pad_edge(prev: usize, now: usize) -> Option<bool> {
 // nothing) are still known to exist and get walked during calibration.
 // 0 = unknown.
 static PAD_RANGE: Mutex<[f32; 8]> = Mutex::new([0.0; 8]);
-// js node picked on the connect-controller screen; informational only -
-// the input thread reads and merges every live js node
+// device picked on the connect-controller screen, by its place in the list:
+// taken by devices.rs (platform.rs in the browser)
 static PAD_DEV: Mutex<Option<usize>> = Mutex::new(None);
 
 #[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
@@ -2080,16 +2082,50 @@ fn pad_dev_exists(i: usize) -> bool {
     winmm_joy_state(i as u32).is_some()
 }
 
-#[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
-fn pad_dev_name(i: usize) -> String {
-    std::fs::read_to_string(format!("/sys/class/input/js{i}/name"))
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| format!("CONTROLLER {i}"))
+/// What can be picked for the calibration.
+struct Pickable {
+    name: String,
+    /// with the place where the system has it
+    label: String,
+    /// if its name says so
+    radio: bool,
+    sticks: bool,
+    ready: bool,
 }
 
-#[cfg(target_os = "windows")]
-fn pad_dev_name(i: usize) -> String {
-    format!("WINMM JOYSTICK {i}")
+fn pad_list() -> Vec<Pickable> {
+    #[cfg(target_arch = "wasm32")]
+    return (0..4).filter(|&i| pad_dev_exists(i)).map(|i| {
+        let name = pad_dev_name(i);
+        Pickable { label: format!("{name}   #{i}"), radio: pads::is_radio(&name), name, sticks: true, ready: true }
+    }).collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    devices::list().into_iter().map(|d| {
+        let at = if cfg!(target_os = "windows") { format!("XInput #{}", d.node) } else { format!("/dev/input/js{}", d.node) };
+        let label = format!("{}   {at}{}", d.name, if d.open { "" } else { "   MAY NOT BE READ" });
+        // (one that may not be read has another problem than its sticks)
+        Pickable { name: d.name, label, radio: d.radio, sticks: d.sticks || !d.open, ready: d.ready }
+    }).collect()
+}
+
+/// A throttle that lies somewhere when it comes into play: thrust stays what it
+/// is until the stick is there or passes it. The place, and the stick before.
+static THR_WAITS: Mutex<Option<(f32, Option<f32>)>> = Mutex::new(None);
+
+fn throttle_waits(at: Option<f32>) {
+    *THR_WAITS.lock().unwrap() = at.map(|v| (v, None));
+}
+
+/// The thrust for a stick at `to`.
+fn throttle_taken(to: f32) -> f32 {
+    let mut w = THR_WAITS.lock().unwrap();
+    let Some((at, was)) = *w else { return to };
+    if (to - at).abs() < 0.08 || was.is_some_and(|was| (was - at) * (to - at) < 0.0) {
+        *w = None;
+        return to;
+    }
+    *w = Some((at, Some(to)));
+    at
 }
 
 #[cfg(target_os = "windows")]
@@ -2189,9 +2225,10 @@ static CAL: Mutex<Option<PadCal>> = Mutex::new(None);
 
 /// fixed channel -> physical axis per controller kind (mode 2: left stick
 /// = throttle+yaw, right stick = pitch+roll). Order: pitch, roll, yaw, thr.
+/// A radio has its channels in the order of nearly all of them, AETR.
 fn chan_axes(kind: u8) -> [usize; 4] {
     if kind == 1 {
-        [3, 0, 1, 2]
+        [1, 0, 3, 2]
     } else {
         [3, 2, 0, 1]
     }
@@ -2204,14 +2241,6 @@ fn chan_axes(kind: u8) -> [usize; 4] {
 /// controller.json existed.
 fn cal_now() -> Option<PadCal> {
     *CAL.lock().unwrap()
-}
-
-/// Did the player calibrate the controller?
-fn calibrated() -> bool {
-    #[cfg(target_arch = "wasm32")]
-    return platform::calibrated();
-    #[cfg(not(target_arch = "wasm32"))]
-    cal_now().is_some()
 }
 
 fn pad_kind() -> u8 {
@@ -4462,13 +4491,15 @@ fn save_custom_shapes(v: &[u8]) {
     eprintln!("editor: save FAILED for custom_course.json");
 }
 
-/// fixed per-channel sign: Linux js reports X-right = +, Y-up = -, so
-/// pitch/throttle/yaw need flipping (+yaw turns left in the flight model)
-/// and roll does not. Applied once here; gameplay code stays sign-free.
-fn chan_sign(slot: usize) -> f32 {
+/// The sign of a channel nobody has measured. Up is negative on a gamepad and
+/// positive on a radio: taken for the other its throttle is full at the bottom.
+/// +yaw turns left in the flight model, right is positive everywhere.
+fn chan_sign(kind: u8, slot: usize) -> f32 {
     match slot {
         1 => 1.0,  // roll
-        _ => -1.0, // pitch, yaw, throttle
+        2 => -1.0, // yaw
+        _ if kind == 1 => 1.0,
+        _ => -1.0, // pitch, throttle
     }
 }
 
@@ -4508,7 +4539,7 @@ fn norm_ch(slot: usize, raw: i16) -> f32 {
     // helps sticks that stop a little short of it: taken alone, a stick
     // that has done nothing but drift yet read as fully deflected
     let m = PAD_MAX.lock().unwrap()[ax].max(0.7 * 32767.0);
-    (raw as f32 / m * chan_sign(slot)).clamp(-1.0, 1.0)
+    (raw as f32 / m * chan_sign(pad_kind(), slot)).clamp(-1.0, 1.0)
 }
 
 /// channel axes + signs from the axis check when both prompts of a stick
@@ -4542,7 +4573,7 @@ fn cal_axes_sgn(
     }
     for i in 0..4 {
         if sgs[i] == 0.0 {
-            sgs[i] = chan_sign(i);
+            sgs[i] = chan_sign(kind, i);
         }
     }
     (axes, sgs)
@@ -4551,29 +4582,26 @@ fn cal_axes_sgn(
 #[cfg(target_os = "windows")]
 fn gamepad_thread() {
     std::thread::spawn(|| {
-        let mut active = [0i16; 8];
-        let mut btns = 0u32;
+        let mut there = [false; 4];
         loop {
-            let mut found = 0usize;
-            for i in 0..4u32 {
-                if let Some((st, b)) = winmm_joy_state(i) {
-                    if found == 0 {
-                        active = st;
-                        btns = b;
+            for (i, there) in there.iter_mut().enumerate() {
+                let now = winmm_joy_state(i as u32);
+                if now.is_some() != *there {
+                    *there = now.is_some();
+                    if *there {
+                        // (winmm has no name that says anything)
+                        devices::add(devices::Device::new(i, format!("WINMM JOYSTICK {i}"), String::new(), 6, true));
+                    } else {
+                        devices::remove(i);
                     }
-                    found += 1;
+                }
+                if let Some((axes, btns)) = now {
+                    devices::with(i, |d| {
+                        (0..6).for_each(|a| d.axis(a, axes[a]));
+                        (0..32).for_each(|b| d.button(b, btns >> b & 1 != 0));
+                    });
                 }
             }
-            if found > 0 {
-                if let Ok(mut p) = PAD_RAW.lock() {
-                    *p = Some(active);
-                }
-                PAD_BTNS.store(btns, std::sync::atomic::Ordering::Relaxed);
-            }
-            // same unplug bookkeeping as the unix path: dropping the open
-            // count clears any latched sticks so a dead pad cannot freeze
-            // the axes (issue #122 parity on the winmm backend)
-            publish_pad_count(found);
             std::thread::sleep(Duration::from_millis(8));
         }
     });
@@ -4581,145 +4609,15 @@ fn gamepad_thread() {
 
 #[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
 fn gamepad_thread() {
-    std::thread::spawn(|| {
-        use std::os::unix::io::AsRawFd;
-        use std::time::Instant;
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        struct pollfd { fd: i32, events: i16, revents: i16 }
-        unsafe extern "C" {
-            fn poll(fds: *mut pollfd, nfds: usize, timeout_ms: i32) -> i32;
-        }
-        const POLLIN: i16 = 0x001;
-        const POLLERR: i16 = 0x008;
-        const POLLHUP: i16 = 0x010;
-        // every live js node is read at once and merged into PAD_RAW: a pad
-        // whose events arrive on a node other than the first one, or that is
-        // plugged in after boot, still works
-        let mut open: Vec<(std::fs::File, usize)> = Vec::new();
-        let mut buf = [0u8; 512];
-        let mut last_scan: Option<Instant> = None;
-        loop {
-            // rescan every 500 ms: hotplug, unplug, reconnect
-            if last_scan
-                .map(|t| t.elapsed() >= Duration::from_millis(500))
-                .unwrap_or(true)
-            {
-                last_scan = Some(Instant::now());
-                for i in 0..4usize {
-                    let pos = open.iter().position(|&(_, n)| n == i);
-                    if pad_dev_exists(i) {
-                        if pos.is_none() {
-                            // O_NONBLOCK: the drain loop below reads until
-                            // EAGAIN. A blocking fd parked the whole thread in
-                            // read() after the first batch, so other nodes,
-                            // hotplug rescans and unplug detection stalled
-                            // until that pad sent its next event.
-                            use std::os::unix::fs::OpenOptionsExt;
-                            if let Ok(f) = std::fs::OpenOptions::new()
-                                .read(true)
-                                .custom_flags(0o4000) // O_NONBLOCK
-                                .open(format!("/dev/input/js{i}"))
-                            {
-                                // joydev rescales every absolute axis onto
-                                // -32767..32767 (its default correction), so
-                                // the true travel of each axis the node
-                                // exposes is known up front: quiet axes
-                                // (triggers) still count as present. The old
-                                // code sent the evdev EVIOCGABS ioctl to the
-                                // js node, which joydev rejects, so
-                                // PAD_RANGE was never filled.
-                                unsafe extern "C" {
-                                    fn ioctl(fd: i32, req: u64, arg: *mut u8) -> i32;
-                                }
-                                // JSIOCGAXES = _IOR('j', 0x11, __u8)
-                                const JSIOCGAXES: u64 =
-                                    (2u64 << 30) | (1u64 << 16) | (0x6au64 << 8) | 0x11;
-                                let mut naxes: u8 = 0;
-                                if unsafe { ioctl(f.as_raw_fd(), JSIOCGAXES, &mut naxes) } == 0 {
-                                    let mut pr = PAD_RANGE.lock().unwrap();
-                                    for a in 0..(naxes as usize).min(8) {
-                                        pr[a] = 32767.0;
-                                    }
-                                }
-                                eprintln!("gamepad: listening on js{i}");
-                                open.push((f, i));
-                            }
-                        }
-                    } else if let Some(k) = pos {
-                        open.remove(k);
-                    }
-                }
-            }
-            publish_pad_count(open.len());
-            if open.is_empty() {
-                std::thread::sleep(Duration::from_millis(250));
-                continue;
-            }
-            let mut pfds: Vec<pollfd> = open
-                .iter()
-                .map(|&(ref f, _)| {
-                    pollfd { fd: f.as_raw_fd(), events: POLLIN, revents: 0 }
-                })
-                .collect();
-            let r = unsafe { poll(pfds.as_mut_ptr(), pfds.len(), 200) };
-            if r < 0 {
-                std::thread::sleep(Duration::from_millis(100));
-                continue;
-            }
-            let mut dead = Vec::new();
-            for (k, p) in pfds.iter().enumerate() {
-                if p.revents & (POLLERR | POLLHUP) != 0 {
-                    dead.push(k);
-                    continue;
-                }
-                if p.revents & POLLIN == 0 {
-                    continue;
-                }
-                // jsdev reports raw device units, not +-32767: many pads top
-                // out at 255/1024. PAD_MAX tracks the largest deflection seen
-                // so uncalibrated sticks still read full travel.
-                loop {
-                    let n = libc_read(open[k].0.as_raw_fd(), &mut buf);
-                    if n <= 0 { break; }
-                    // js_event = { __u32 time; __s16 value; __u8 type; __u8 number; } = 8 bytes
-                    for i in 0..(n as usize / 8) {
-                        let value = i16::from_le_bytes([buf[i * 8 + 4], buf[i * 8 + 5]]);
-                        let typ = buf[i * 8 + 6];
-                        let num = buf[i * 8 + 7] as usize;
-                        // js_event type: 0x01 = button, 0x02 = axis, 0x80 =
-                        // initial-state flag (sent on open). Only AXIS events
-                        // feed PAD_RAW; the old `typ == 1` check read buttons
-                        // as axes, so face buttons moved the axes and the
-                        // sticks read as dead.
-                        if typ & 0x7f == 2 && num < 8 {
-                            if let Ok(mut p2) = PAD_RAW.lock() {
-                                let mut cur = p2.unwrap_or([0; 8]);
-                                cur[num] = value;
-                                *p2 = Some(cur);
-                            }
-                            let av = (value as f32).abs();
-                            let mut pm = PAD_MAX.lock().unwrap();
-                            if av > pm[num] { pm[num] = av; }
-                        } else if typ & 0x7f == 1 && num < 32 {
-                            let bit = 1u32 << num;
-                            if value != 0 {
-                                PAD_BTNS.fetch_or(bit, std::sync::atomic::Ordering::Relaxed);
-                            } else {
-                                PAD_BTNS.fetch_and(!bit, std::sync::atomic::Ordering::Relaxed);
-                            }
-                        }
-                    }
-                    if (n as usize) % 8 != 0 { break; }
-                }
-            }
-            for k in dead.into_iter().rev() { open.remove(k); }
-            publish_pad_count(open.len());
-        }
-    });
+    // dev hook: a folder with nodes and a folder `sys` that tells their names
+    let (dev, sys) = match hook::var("BOSCO_INPUT") {
+        Ok(d) => (d.clone().into(), std::path::Path::new(&d).join("sys")),
+        _ => ("/dev/input".into(), "/sys/class/input".into()),
+    };
+    std::thread::spawn(|| devices::js::run(dev, sys, || true));
 }
 
-/// Publish the open-node count; when the last pad goes, drop PAD_RAW so
+/// Publish whether a controller steers; when it goes, drop PAD_RAW so
 /// its last stick positions don't stay latched (issue #122: an unplug
 /// mid-flight used to leave the drone flying the frozen sticks). CAL is
 /// never touched here, so the calibration survives the replug.
@@ -4732,14 +4630,6 @@ fn publish_pad_count(n: usize) {
         PAD_BTNS.store(0, std::sync::atomic::Ordering::Relaxed);
         eprintln!("gamepad: disconnected");
     }
-}
-
-#[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
-fn libc_read(fd: i32, buf: &mut [u8]) -> isize {
-    unsafe extern "C" {
-        fn read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;
-    }
-    unsafe { read(fd, buf.as_mut_ptr() as *mut std::ffi::c_void, buf.len()) }
 }
 
 /// body -> world orientation from yaw / pitch / roll. Body axes: +x right,
@@ -6336,7 +6226,9 @@ fn sticks(
                     o(3).clamp(0.0, 1.0)
                 }
             } else {
-                ((o(3) + 1.0) * 0.5).clamp(0.0, 1.0)
+                let at = ((o(3) + 1.0) * 0.5).clamp(0.0, 1.0);
+                // (the glass moves its stick to where the thrust is)
+                if glass { at } else { throttle_taken(at) }
             };
             pit = shape_dz(o_pit, expo, pad_dz);
             rol = shape_dz(o_rol, expo, pad_dz);
@@ -13273,17 +13165,50 @@ async fn main() {
     let mut walk = calwalk::Walk::NEW;
     // no thrust at the middle of the throttle stick
     let mut cal_limit_thr = true;
+    // the radio that is picked sends no sticks: on it goes when they come
+    let mut cal_waits: Option<String> = None;
+    let mut cal_shown: Option<(String, bool)> = None;
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut pads_in = devices::Pads::default();
+    #[cfg(not(target_arch = "wasm32"))]
+    macro_rules! calibrated {
+        () => { pads_in.calibrated() };
+    }
+    #[cfg(target_arch = "wasm32")]
+    macro_rules! calibrated {
+        () => { platform::calibrated() };
+    }
+    // what the page has to say about the arrow it shows
+    macro_rules! cal_trouble {
+        () => {{
+            #[cfg(not(target_arch = "wasm32"))]
+            let (none, sticks) = (pads_in.name().is_none(), pads_in.sticks());
+            #[cfg(target_arch = "wasm32")]
+            let (none, sticks) = (PAD_RAW.lock().unwrap().is_none(), true);
+            match () {
+                _ if none => calpage::Trouble::Gone,
+                _ if !sticks => calpage::Trouble::NoSticks,
+                _ if walk.stuck() => calpage::Trouble::Stuck,
+                _ if walk.starts_high() => calpage::Trouble::High,
+                _ => calpage::Trouble::None,
+            }
+        }};
+    }
     // save what the walk has measured
     macro_rules! save_cal {
         () => {{
             let cal = walk.result(cal_kind as u8, cal_limit_thr, &PAD_RANGE.lock().unwrap());
-            if let Ok(js) = serde_json::to_string_pretty(&cal) {
-                let wrote = saves::write("controller.json", &js);
-                #[cfg(target_arch = "wasm32")]
+            #[cfg(target_arch = "wasm32")]
+            let wrote = serde_json::to_string_pretty(&cal).ok().and_then(|js| {
                 platform::cal_saved(&js);
+                saves::write("controller.json", &js)
+            });
+            #[cfg(not(target_arch = "wasm32"))]
+            let wrote = pads_in.save(&cal);
+            {
                 match wrote {
                     Some(p) => eprintln!("controller: calibration saved to {}", p.display()),
-                    None => eprintln!("controller: calibration save FAILED - no writable controller.json location"),
+                    None => eprintln!("controller: calibration save FAILED - no folder that can be written to"),
                 }
             }
             *CAL.lock().unwrap() = Some(cal);
@@ -13309,6 +13234,10 @@ async fn main() {
             }
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if !pad_cal_loaded {
+        pad_cal_loaded = devices::any_saved();
+    }
     if !pad_cal_loaded {
         eprintln!(
             "controller: no ver-3 calibration file found (cwd or exe dir) - using the fixed axis table; if stick directions feel wrong run OPTIONS > CONTROLS > RECALIBRATE"
@@ -13324,7 +13253,7 @@ async fn main() {
     // (a phone has its touch sticks and knows the common controllers)
     if !pad_cal_loaded && hook::var("BOSCO_NOCAL").is_err() && !touch::device() {
         cal_phase = 1; // first run: ask gamepad vs radio
-        if (0..4).filter(|&i| pad_dev_exists(i)).count() == 0 {
+        if !(0..4).any(pad_dev_exists) {
             cal_sel = 2;
         }
     }
@@ -13728,11 +13657,26 @@ async fn main() {
         // controller hotplug (issue #122): notice on connect/disconnect;
         // on a disconnect the keyboard throttle takes over at the pad's
         // last throttle so the quad doesn't drop out of the sky
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            // (a pause and a menu on a server are flight as well)
+            let flying = !menu && cal_phase == 0 && !shelf.building() && !drone.finished && (online || !drone.on_pad);
+            pads_in.frame(cal_phase > 0, flying);
+            let free = menu && cal_phase == 0 && mp_edit.is_none() && shelf.name.is_none() && !shelf.building() && ![pages::BUTTONS, pages::KEYS, update_page::MENU].contains(&menu_sub) && !online && frame > 8;
+            if free && hook::var("BOSCO_NOCAL").is_err() && pads_in.offers() {
+                (cal_phase, cal_waits) = (1, None);
+                cal_dev = pads_in.place().unwrap_or(0);
+                cal_sel = pad_list().get(cal_dev).is_some_and(|d| d.radio) as usize;
+            }
+        }
         let pads_now = PAD_OPEN.load(std::sync::atomic::Ordering::Relaxed);
         if let Some(up) = pad_edge(pads_prev, pads_now) {
             pad_notice = (if up { 1.0 } else { -1.0 }) * 3.0;
             if !up {
                 kbd_thr = last_thr;
+            } else if !menu && !drone.on_pad {
+                // back in the air: no jump to where its throttle lies now
+                throttle_waits(Some(kbd_thr));
             }
             eprintln!("hotplug: {}", if up { "connected" } else { "disconnected" });
         }
@@ -13860,7 +13804,7 @@ async fn main() {
                 use pages::{Line, headed};
                 let page: usize = $page;
                 let vote = mp_client.as_ref().filter(|m| menu_tab == pages::ONLINE && m.votes_in_menu());
-                let around = pages::Around { online, pace: &pace, calibrated: calibrated(), place: start_name!().filter(|k| spawn::kept(&k.0)).map(|k| k.1) };
+                let around = pages::Around { online, pace: &pace, calibrated: calibrated!(), place: start_name!().filter(|k| spawn::kept(&k.0)).map(|k| k.1) };
                 let wing = is_wing(set_drone_class);
                 let plain = |rows: Vec<String>, set: &dyn Fn(usize) -> bool| -> Vec<Line> { rows.iter().enumerate().map(|(i, t)| Line::split(t, set(i))).collect() };
                 let lines: Vec<Line> = match page {
@@ -14198,7 +14142,40 @@ async fn main() {
         // controller calibration overlay: gamepad or FPV radio, then every
         // axis through full travel
         let cal_was = cal_phase > 0;
+        // measure the picked one
+        macro_rules! cal_begin {
+            () => {{
+                cal_kind = cal_sel.min(1);
+                // the throttle of a radio does not spring back
+                cal_limit_thr = cal_kind == 0;
+                *PAD_DEV.lock().unwrap() = Some(cal_dev);
+                (cal_phase, cal_waits) = (2, None);
+                // (it steers from the next frame on: no word of the one before)
+                walk = calwalk::Walk::start(None).of(cal_kind == 1);
+            }};
+        }
         if cal_phase > 0 {
+            let picks = pad_list();
+            cal_dev = cal_dev.min(picks.len().saturating_sub(1));
+            // the kind goes with the one that is picked, also when it comes
+            let shown = picks.get(cal_dev).map(|d| (d.name.clone(), d.radio));
+            if cal_phase == 1 && shown != cal_shown {
+                match &shown {
+                    Some((_, radio)) if cal_sel == 2 || *radio => cal_sel = *radio as usize,
+                    _ => {}
+                }
+                cal_shown = shown;
+            }
+            // a radio without sticks was unplugged, set right and is back
+            if let Some(d) = picks.get(cal_dev).filter(|d| cal_phase == 1 && !d.sticks && d.radio) {
+                cal_waits = Some(d.name.clone());
+            }
+            let back = picks.iter().position(|d| cal_waits.as_ref() == Some(&d.name) && d.sticks && d.ready);
+            if let Some(i) = back.filter(|_| cal_phase == 1) {
+                cal_dev = i;
+                cal_sel = if picks[i].radio { 1 } else { cal_sel.min(1) };
+                cal_begin!();
+            }
             let confirm =
                 is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space);
             cal_sel = touch::row().filter(|_| cal_phase == 1).unwrap_or(cal_sel);
@@ -14237,10 +14214,15 @@ async fn main() {
             if is_key_pressed(KeyCode::Backspace) && cal_phase > 1 {
                 cal_phase -= 1;
                 // (the arrows start over too)
-                walk = calwalk::Walk::start(raw);
+                walk = calwalk::Walk::start(raw).of(cal_kind == 1);
+                (cal_waits, cal_shown) = (None, picks.get(cal_dev).map(|d| (d.name.clone(), d.radio)));
             }
             // ESC on the first screen is SKIP: never a dead end (#229)
             if cal_phase == 1 && is_key_pressed(KeyCode::Escape) || touch::did("cancel") {
+                #[cfg(not(target_arch = "wasm32"))]
+                if cal_phase == 1 {
+                    pads_in.skipped();
+                }
                 cal_phase = 0;
             }
             cal_nodev_t = (cal_nodev_t - get_frame_time()).max(0.0);
@@ -14248,20 +14230,21 @@ async fn main() {
                 match cal_phase {
                     1 => {
                         cal_sel = cal_sel.min(2);
-                        let devices = (0..4).filter(|&i| pad_dev_exists(i)).count();
-                        let pick = cal_phase1_pick(cal_sel, devices);
+                        let pick = cal_phase1_pick(cal_sel, picks.len());
                         if pick == CalPick::Skip {
                             cal_phase = 0; // skip: keep auto-calibration
+                            #[cfg(not(target_arch = "wasm32"))]
+                            pads_in.skipped();
                         } else if pick == CalPick::NeedDevice {
                             cal_nodev_t = 2.5;
-                            cal_sel = 2;
+                            // (for a radio there is something to read)
+                            if cal_sel == 0 {
+                                cal_sel = 2;
+                            }
+                        } else if let Some(d) = picks.get(cal_dev).filter(|d| !d.sticks) {
+                            cal_waits = Some(d.name.clone());
                         } else {
-                            cal_kind = cal_sel;
-                            // the throttle of a radio does not spring back
-                            cal_limit_thr = cal_kind == 0;
-                            *PAD_DEV.lock().unwrap() = Some(cal_dev);
-                            cal_phase = 2;
-                            walk = calwalk::Walk::start(raw);
+                            cal_begin!();
                         }
                     }
                     2 => {
@@ -14272,7 +14255,7 @@ async fn main() {
                 }
             }
             if cal_phase == 1 {
-                let n = (0..4).filter(|&i| pad_dev_exists(i)).count().max(1);
+                let n = picks.len().max(1);
                 if is_key_pressed(KeyCode::W) || is_key_pressed(KeyCode::Up) {
                     cal_dev = (cal_dev + n - 1) % n;
                 }
@@ -14960,7 +14943,12 @@ async fn main() {
                         Some(pages::Set::Buttons) => (menu_sub, menu_sel) = (pages::BUTTONS, 0),
                         Some(pages::Set::Recalibrate) => {
                             cal_phase = 1;
-                            cal_sel = 0;
+                            (cal_waits, cal_shown) = (None, None);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                cal_dev = pads_in.place().unwrap_or(0);
+                            }
+                            cal_sel = pad_list().get(cal_dev).is_some_and(|d| d.radio) as usize;
                             walk = calwalk::Walk::NEW;
                         }
                         Some(pages::Set::OsdLayout) => {
@@ -15013,6 +15001,10 @@ async fn main() {
                 phase::mark("MAP BEGINS");
                 // before the world loads, which may take a while
                 cockpit.stop();
+                if menu {
+                    // no jump off the pad with a throttle that lies half way
+                    throttle_waits(Some(0.0));
+                }
                 menu = false;
                 (paused, overlay) = (false, false);
                 menu_from_race = false;
@@ -19142,20 +19134,31 @@ async fn main() {
             let tw = measure_text(msg, None, 20, 1.0).width;
             hud_text(msg, (screen_width() - tw) / 2.0, screen_height() * 0.72 + 28.0, 20.0, Color::new(1.0, 0.75, 0.2, 1.0));
         }
+        if !menu && cal_phase == 0 && PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Some((at, Some(_))) = *THR_WAITS.lock().unwrap() {
+                let msg = if at < 0.08 { "THROTTLE ALL THE WAY DOWN FIRST" } else { "MOVE THE THROTTLE UNTIL IT TAKES OVER" };
+                let tw = measure_text(msg, None, 24, 1.0).width;
+                hud_text(msg, (screen_width() - tw) / 2.0, screen_height() * 0.64, 24.0, Color::new(1.0, 0.75, 0.2, 1.0));
+            }
+        }
         // controller hotplug notice (issue #122)
         if pad_notice != 0.0 {
             let up = pad_notice > 0.0;
             let left = pad_notice.abs();
             let a = left.min(1.0);
             let (msg, col) = if up {
-                let cal = if calibrated() {
+                let cal = if calibrated!() {
                     "CALIBRATION KEPT"
                 } else if cal_now().is_some() || touch::device() {
                     "READY TO FLY"
                 } else {
                     "NOT CALIBRATED"
                 };
-                (format!("CONTROLLER CONNECTED - {cal}"), Color::new(0.45, 1.0, 0.6, a))
+                #[cfg(not(target_arch = "wasm32"))]
+                let (name, cal) = (pads_in.name().unwrap_or("CONTROLLER").to_uppercase(), if pads_in.sticks() { cal } else { "SENDS NO STICKS, SEE OPTIONS > CONTROLS > RECALIBRATE" });
+                #[cfg(target_arch = "wasm32")]
+                let name = "CONTROLLER";
+                (format!("{name} CONNECTED - {cal}"), Color::new(0.45, 1.0, 0.6, a))
             } else {
                 (if touch::device() { "CONTROLLER DISCONNECTED" } else { "CONTROLLER DISCONNECTED - KEYBOARD" }.to_string(), Color::new(1.0, 0.6, 0.3, a))
             };
@@ -19775,19 +19778,12 @@ async fn main() {
         }
         if cal_phase > 0 && !touch::on() {
             if cal_phase == 1 {
-                let label = |d: usize| {
-                    #[cfg(target_os = "windows")]
-                    return format!("{}   XInput #{d}", pad_dev_name(d));
-                    #[cfg(target_arch = "wasm32")]
-                    return format!("{}   #{d}", pad_dev_name(d));
-                    #[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
-                    return format!("{}   /dev/input/js{d}", pad_dev_name(d));
-                };
-                let names: Vec<String> = (0..4).filter(|&i| pad_dev_exists(i)).map(label).collect();
-                calpage::choose(&names, cal_dev, cal_sel, cal_nodev_t > 0.0);
+                let picks = pad_list();
+                let names: Vec<String> = picks.iter().map(|d| d.label.clone()).collect();
+                calpage::choose(&names, cal_dev, cal_sel, cal_nodev_t > 0.0, picks.get(cal_dev).is_some_and(|d| !d.sticks));
             } else if cal_phase == 2 {
                 let of = |st: usize, k: usize| (walk.ax[st][k] != usize::MAX).then_some((walk.ax[st][k], walk.sgn[st][k] >= 0.0));
-                calpage::directions(walk.step, [[of(0, 0), of(0, 1)], [of(1, 0), of(1, 1)]], cal_kind == 1, PAD_RAW.lock().unwrap().is_some());
+                calpage::directions(walk.step, [[of(0, 0), of(0, 1)], [of(1, 0), of(1, 1)]], cal_kind == 1, cal_trouble!());
             } else {
                 let raw = *PAD_RAW.lock().unwrap();
                 let full = {
@@ -19891,8 +19887,8 @@ async fn main() {
                 // pitch, roll, yaw, throttle: where it is and how far it was
                 let at: Vec<i32> = (0..4).map(|i| (raw[axes[i]] as f32 / 327.67 * sgn[i] * if i == 2 { -1.0 } else { 1.0 }) as i32).collect();
                 let full: Vec<i32> = axes.iter().map(|&a| (calpage::Travel { low: walk.lo[a] / 32767.0, high: walk.hi[a] / 32767.0, now: 0.0 }.done() * 100.0) as i32).collect();
-                let devices: Vec<String> = (0..4).filter(|&i| pad_dev_exists(i)).map(pad_dev_name).collect();
-                json!({ "s": "cal", "phase": cal_phase, "gone": devices.is_empty(), "devices": devices, "dev": cal_dev, "step": walk.step.min(3), "radio": cal_kind == 1, "at": at, "full": full, "limit": cal_limit_thr, "none": cal_nodev_t > 0.0 })
+                let devices: Vec<String> = pad_list().into_iter().map(|d| d.name).collect();
+                json!({ "s": "cal", "phase": cal_phase, "gone": devices.is_empty(), "devices": devices, "dev": cal_dev, "step": walk.step.min(3), "radio": cal_kind == 1, "at": at, "full": full, "limit": cal_limit_thr, "none": cal_nodev_t > 0.0, "stuck": cal_trouble!() == calpage::Trouble::Stuck })
             } else if menu && menu_sub == 14 {
                 json!({ "s": "osd", "name": OSD_WIDGET_NAMES[osd_ed_sel], "on": osd_layout.on[osd_ed_sel] })
             } else if menu {

@@ -214,8 +214,8 @@ git pull
 cargo run --release
 ```
 
-Your settings (`options.json`) and controller calibration (`controller.json`)
-survive updates.
+Your settings (`options.json`) and controller calibration
+(`controller.json`, and a `controller-….json` for each device) survive updates.
 
 ### First launch
 
@@ -225,6 +225,17 @@ which way it goes, and lead both sticks round their edges. Begin with the
 throttle of a radio all the way down; it may stay up after its arrow. BACKSPACE
 goes back a page, and a controller that comes loose goes on where it was when
 it is plugged in again. You can do it later: OPTIONS > CONTROLS > RECALIBRATE.
+A new kind of controller is offered the same page once.
+
+**Radios with EdgeTX or OpenTX** (RadioMaster, Jumper, FrSky and others): switch
+the radio on, plug it in and choose USB JOYSTICK (HID) on its screen. In MODEL
+SETUP > USB JOYSTICK the mode has to be CLASSIC; ADVANCED only sends the
+channels that are set to AXIS there, and with none the game finds a radio
+without sticks and says so. The first eight channels count, and the first four
+have to be the sticks. Without a calibration they are taken as aileron,
+elevator, throttle and rudder. There is no thrust until the throttle was all the
+way down once. Of several controllers one steers: the one you last took hold of
+in the menu, never another one in flight.
 
 ### Menus and settings
 
