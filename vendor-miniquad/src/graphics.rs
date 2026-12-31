@@ -288,6 +288,9 @@ impl Display for ShaderType {
     }
 }
 
+/// Shaders and programs the driver refused so far.
+pub static SHADERS_FAILED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 #[derive(Clone, Debug)]
 pub enum ShaderError {
     CompilationError {

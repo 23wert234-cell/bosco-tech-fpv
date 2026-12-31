@@ -2416,6 +2416,12 @@ impl Fx {
     }
 }
 
+/// For `shaders::check`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn check() {
+    Gfx::new();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

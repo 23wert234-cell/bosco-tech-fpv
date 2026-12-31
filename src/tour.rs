@@ -29,6 +29,8 @@ pub struct Tour {
     frames: usize,
     still: usize,
     out: Option<String>,
+    /// shaders so far
+    refused: usize,
 }
 
 /// Frames at a stop, and how many of them nothing may be loading any more.
@@ -56,7 +58,7 @@ impl Tour {
             std::process::exit(2)
         })?;
         LOUD.store(true, Relaxed);
-        Some(Tour { stops, at: 0, frames: 0, still: 0, out: crate::hook::var("BOSCO_TOUR_OUT").ok() })
+        Some(Tour { stops, at: 0, frames: 0, still: 0, out: crate::hook::var("BOSCO_TOUR_OUT").ok(), refused: 0 })
     }
 
     /// The stop that begins with this frame, if one does.
@@ -81,6 +83,11 @@ impl Tour {
         self.still = if loading { 0 } else { self.still + 1 };
         let n = self.at;
         gl_errors(n);
+        let refused = crate::shaders::FAILED.load(Relaxed);
+        if refused > self.refused {
+            eprintln!("tour: {n} SHADER FAILED");
+            self.refused = refused;
+        }
         if self.frames < MOST && (self.frames < STAY || self.still < STILL) {
             return;
         }

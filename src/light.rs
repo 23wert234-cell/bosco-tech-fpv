@@ -1097,6 +1097,12 @@ fn card() -> Arc<std::sync::Mutex<String>> {
     name
 }
 
+/// For `shaders::check`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn check() {
+    Lit::new().prepare(1);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

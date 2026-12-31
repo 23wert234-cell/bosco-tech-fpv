@@ -4394,6 +4394,26 @@ pub mod solid_columns {
     }
 }
 
+/// For `shaders::check`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn check(told: &mut impl FnMut(String)) {
+    let vs = FOG_VS.replace("varying lowp", "varying highp");
+    let _ = load_material(ShaderSource::Glsl { vertex: &vs, fragment: FS }, params());
+    told("places in the old light".into());
+    for (kind, world) in WORLDS.iter().enumerate().filter(|w| modern(w.1).is_none()) {
+        crate::light::load(crate::light::Kind::Place(look(kind)), &vs, FS, params());
+        told(world.to_string());
+    }
+}
+
+/// Every map of the modern look with what it is made of.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn styles() -> Vec<(&'static str, &'static look::Style)> {
+    let mut all: Vec<_> = WORLDS.iter().filter(|w| **w != CUSTOM).filter_map(|w| Some((*w, modern(w)?.1))).collect();
+    all.extend(custom::STYLES);
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

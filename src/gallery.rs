@@ -424,3 +424,9 @@ pub async fn run(dir: &str) {
     save(dir, "styles", &sheet("FRAME STYLES AND COLOURS", &tiles, 4).await);
     eprintln!("gallery: done");
 }
+/// For `shaders::check`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn check() {
+    Studio::new();
+}
+

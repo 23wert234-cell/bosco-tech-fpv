@@ -15,6 +15,8 @@ mod platform;
 use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
 #[cfg(not(target_arch = "wasm32"))]
 mod devices;
+#[cfg(not(target_arch = "wasm32"))]
+mod shaders;
 
 mod aero;
 mod airframe;
@@ -3781,6 +3783,12 @@ impl VtxFx {
                 qgl::glAttachShader(p.name, sh);
             }
             qgl::glLinkProgram(p.name);
+            let mut linked = 0i32;
+            qgl::glGetProgramiv(p.name, qgl::GL_LINK_STATUS, &mut linked);
+            if linked == 0 {
+                eprintln!("vtx: a program did not link");
+                miniquad::graphics::SHADERS_FAILED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             let names: [&[u8]; 16] = [
                 b"u_scene\0", b"u_prev\0", b"u_time\0", b"u_sig\0", b"u_sat\0",
                 b"u_lens\0", b"u_blur\0", b"u_speed\0", b"u_impact\0", b"u_vib\0",
@@ -10137,6 +10145,20 @@ impl Looks {
     }
 }
 
+/// For `shaders::check`.
+#[cfg(not(target_arch = "wasm32"))]
+fn check_looks(noise: &Texture2D, lit: bool) {
+    Looks::load(noise, load_fog_material(noise, Fog::Things, lit), lit);
+    for ground in [false, true] {
+        load_fog_material(noise, Fog::Arena { ground }, lit);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn check_video() {
+    unsafe { get_internal_gl() }.quad_context.run_gl(Box::new(|_| VtxFx::default().ensure()));
+}
+
 const DEPTH_FS: &str = "#version 100\nvoid main() { gl_FragColor = vec4(1.0); }";
 
 /// What the world material is for. Terrain is drawn after what stands on it,
@@ -12439,6 +12461,10 @@ async fn main() {
     let mut place_field = places::Field::default();
     let block_clouds = [const { std::cell::OnceCell::new() }; 2];
     let shadow_mat = nature::load_shadow_material();
+    #[cfg(not(target_arch = "wasm32"))]
+    if hook::var_os("BOSCO_SHADER_CHECK").is_some() {
+        shaders::check(&noise_tex).await;
+    }
     let look_sun = hook::var("BOSCO_LOOKSUN").is_ok();
     let mut wash = downwash::Downwash::new(&puff_tex);
     let cam_hook = hook::var("BOSCO_CAM").ok();

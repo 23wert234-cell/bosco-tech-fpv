@@ -917,7 +917,9 @@ impl RenderingBackend for GlContext {
             ShaderSource::Glsl { fragment, vertex } => (fragment, vertex),
             _ => panic!("Metal source on OpenGl context"),
         };
-        let shader = load_shader_internal(vertex, fragment, meta)?;
+        let shader = load_shader_internal(vertex, fragment, meta).inspect_err(|_| {
+            crate::graphics::SHADERS_FAILED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        })?;
         Ok(ShaderId(self.shaders.add(shader)))
     }
 

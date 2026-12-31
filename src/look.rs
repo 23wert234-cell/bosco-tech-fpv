@@ -1322,6 +1322,10 @@ impl Mats {
             named
                 .entry(n.to_string())
                 .or_insert_with(|| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if crate::shaders::checking() {
+                        return Texture2D::from_image(&Image::gen_image_color(4, 4, GRAY));
+                    }
                     let img = &pictures.as_ref().expect("all pictures are there")[n];
                     if n == "env" {
                         return Texture2D::from_image(img);
@@ -1385,6 +1389,10 @@ impl Mats {
             let (kind, vertex, fragment) = if set.contains("PLANTS") { (crate::light::Kind::LookLeaf, &plants, &*leaf) } else { (crate::light::Kind::Look, &vs, &*set) };
             let new = lit.then(|| crate::light::patch(kind, vertex, fragment));
             let source = new.as_ref().map_or(ShaderSource::Glsl { vertex, fragment }, |n| ShaderSource::Glsl { vertex: &n.0, fragment: &n.1 });
+            #[cfg(not(target_arch = "wasm32"))]
+            if let ShaderSource::Glsl { vertex, fragment } = &source && crate::shaders::seen(vertex, fragment) {
+                return None;
+            }
             let m = load_material_small(source, params).map_err(|e| eprintln!("look: material failed ({e:?})")).ok()?;
             for (n, t) in &tex {
                 m.set_texture(n, t.clone());
@@ -1462,6 +1470,29 @@ impl Mats {
         gl_use_default_material();
         set_default_camera();
     }
+}
+
+/// For `shaders::check`: all materials of every map in both lights and for all
+/// presets, the grounds a map does not have too. How many sets there were.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn check(told: &mut impl FnMut(String)) -> usize {
+    let mut n = 0;
+    for leaf in [false, true] {
+        caster(leaf);
+    }
+    for (world, style) in places::styles() {
+        // (`Plain` is for browsers, which only have the old light)
+        for (want, name, lights) in [(Quality::Low, "LOW", 2), (Quality::Plain, "in a browser", 1), (Quality::Rich, "MEDIUM", 2), (Quality::Best, "ULTRA", 2)] {
+            for lit in &[false, true][..lights] {
+                let mut f: Making<Mats> = Box::pin(Mats::new(None, style, Named::new(), want, *lit, Used::default()));
+                while go_on(&mut f).is_none() {}
+                told(format!("{world}, preset {name}, {}", if *lit { "LIGHTING from MEDIUM on" } else { "LIGHTING LOW" }));
+                n += 1;
+            }
+        }
+        next_frame().await;
+    }
+    n
 }
 
 impl Look {
@@ -1782,18 +1813,20 @@ void main() {
     gl_FragColor = vec4(1.0);
 }";
 
+fn caster(leaf: bool) -> Material {
+    use macroquad::miniquad::{Comparison, PipelineParams};
+    let params = MaterialParams { pipeline_params: PipelineParams { depth_write: true, depth_test: Comparison::LessOrEqual, ..Default::default() }, ..Default::default() };
+    let fs = if leaf { CAST_FS.replacen("\n", "\n#define LEAF\n", 1) } else { CAST_FS.into() };
+    load_material_small(ShaderSource::Glsl { vertex: CAST_VS, fragment: &fs }, params).expect("a plain shader")
+}
+
 /// What throws shadows, for the picture `job` of light.rs.
 pub fn cast(cam: Vec3, reach: f32, job: usize, lit: &crate::light::Lit, sees: impl Fn(Vec3, Vec3) -> bool) {
-    use macroquad::miniquad::{Comparison, PipelineParams};
     SCENE.with(|s| {
         let mut s = s.borrow_mut();
         let Some((_, Some(look))) = s.as_mut() else { return };
         for (k, m) in look.cast.iter_mut().enumerate() {
-            m.get_or_insert_with(|| {
-                let params = MaterialParams { pipeline_params: PipelineParams { depth_write: true, depth_test: Comparison::LessOrEqual, ..Default::default() }, ..Default::default() };
-                let fs = if k == 1 { CAST_FS.replacen("\n", "\n#define LEAF\n", 1) } else { CAST_FS.into() };
-                load_material_small(ShaderSource::Glsl { vertex: CAST_VS, fragment: &fs }, params).expect("a plain shader")
-            });
+            m.get_or_insert_with(|| caster(k == 1));
         }
         let low = look.want == Quality::Low;
         // the picture of the whole map stays: all of it as from the same distance
