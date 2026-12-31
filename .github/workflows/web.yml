@@ -37,7 +37,7 @@ jobs:
           key: web-${{ hashFiles('Cargo.lock') }}
       - run: web/build.sh
       # Pages compresses by itself and would never serve these
-      - run: find dist -name '*.gz' -delete
+      - run: find dist -name '*.gz' -o -name '*.br' | xargs rm -f
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist

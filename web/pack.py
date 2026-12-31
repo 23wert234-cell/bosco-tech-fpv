@@ -7,7 +7,7 @@ from pathlib import Path
 
 repo, wasm, dist = (Path(a).resolve() for a in sys.argv[1:4])
 web = repo / "web"
-FFMPEG = shutil.which("ffmpeg")
+FFMPEG, BROTLI = shutil.which("ffmpeg"), shutil.which("brotli")
 
 KEYS = [
     ("Throttle, yaw", "W S, A D"), ("Pitch, roll", "↑ ↓, ← →"), ("Restart", "R"), ("Pause, menu", "Esc"),
@@ -25,6 +25,8 @@ def world_files():
     late |= {str(p.relative_to(repo)) for p in (repo / "assets/previews").glob("*.jpg")}
     late |= {str(p.relative_to(repo)) for p in (repo / "data/places").iterdir()}
     late |= {str(p.relative_to(repo)) for p in (repo / "assets/look").rglob("*") if p.is_file()}
+    # few maps have it (needs_cliffs() in src/main.rs)
+    late.add("assets/cliff_wall.png")
     # the first world is behind the menu
     return late - {"assets/look/low/gravel_c.jpg"}
 
@@ -46,7 +48,13 @@ def put(name, data, squeeze):
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(data)
     if squeeze:
-        (dist / (at + ".gz")).write_bytes(gzip.compress(data, 9, mtime=0))
+        packed = gzip.compress(data, 9, mtime=0)
+        (dist / (at + ".gz")).write_bytes(packed)
+        # a fifth smaller for the program, no use for a file with a PNG in it
+        if BROTLI:
+            br = subprocess.run([BROTLI, "-q", "11", "-w", "24", "-c", str(f)], check=True, stdout=subprocess.PIPE).stdout
+            if len(br) < 0.97 * len(packed):
+                (dist / (at + ".br")).write_bytes(br)
     return at
 
 
@@ -57,10 +65,18 @@ for credit in ("ASSETS.md", "PLACES.md"):
 
 src = "\n".join(p.read_text() for p in (repo / "src").glob("*.rs"))
 late, boot, files, sounds = world_files(), [], {}, []
+# the full aircraft in the order of the classes, and the one of a first visit
+craft = [f"assets/models/{n}.baf" for n in re.findall(r'^    "(\w+)" "\w+",$', (repo / "src/airframe.rs").read_text(), re.M)]
+first = int(re.search(r"fn default_drone_class\(\) -> usize \{\s*(\d+)", (repo / "src/main.rs").read_text())[1])
+assert len(craft) > first and all((repo / p).is_file() for p in craft), "the models of src/airframe.rs"
 for p in sorted([*(repo / "assets").rglob("*"), *(repo / "data").rglob("*")]):
     name = str(p.relative_to(repo))
-    # (the aircraft models are inside the wasm, the scanned materials only for the desktop)
-    if not p.is_file() or p.suffix in {".ubulk", ".uasset", ".bin", ".svg"} or re.match(r"data/(photos|screenshots|videos|replays)/|assets/(models|scan)/", name):
+    # (the coarse aircraft are inside the wasm, the scanned materials only for the desktop)
+    if not p.is_file() or p.suffix in {".ubulk", ".uasset", ".bin", ".svg"} or re.match(r"data/(photos|screenshots|videos|replays)/|assets/scan/", name):
+        continue
+    if p.suffix == ".baf":
+        if name in craft:
+            files[name] = [put(p.name, p.read_bytes(), False), p.stat().st_size]
         continue
     if p.suffix == ".wav":
         if p.parent.name in {"alarms", "audio"}:
@@ -80,11 +96,12 @@ toc = json.dumps([[n, len(d)] for n, d in boot]).encode()
 pack = gzip.compress(struct.pack("<I", len(toc)) + toc + b"".join(d for _, d in boot), 9, mtime=0)
 code = wasm.read_bytes()
 code_at = put("game.wasm", code, True)
-code_gz = (dist / (code_at + ".gz")).stat().st_size
+code_gz = min((dist / (code_at + e)).stat().st_size for e in (".gz", ".br") if (dist / (code_at + e)).exists())
 manifest = {
     "wasm": [code_at, code_gz, len(code)],  # address, download, unpacked
     "boot": [put("boot.pack", pack, False), len(pack)],
     "files": files,
+    "craft": [first, *craft],
 }
 (dist / "assets.json").write_text(json.dumps(manifest, separators=(",", ":")))
 
@@ -115,7 +132,8 @@ for name in ("index.html", "assets.json"):
 
 mb = lambda n: f"{n / 1e6:.1f} MB"
 size = lambda want: sum(s for n, (a, s) in files.items() if want(n))
-print(f"to the menu: {mb(code_gz + len(pack))} (game {mb(code_gz)}, assets {mb(len(pack))})")
-print(f"then in the background: sounds {mb(size(lambda n: n.endswith('.wav')))}; with each world: up to {mb(max(s for n, (a, s) in files.items() if not n.endswith('.wav')))} per file")
+one = files[craft[first]][1]
+print(f"to the menu: {mb(code_gz + len(pack) + one)} (game {mb(code_gz)}, assets {mb(len(pack))}, one aircraft {mb(one)})")
+print(f"then in the background: sounds {mb(size(lambda n: n.endswith('.wav')))}, other aircraft {mb(size(lambda n: n.endswith('.baf')) - one)}; with each world: up to {mb(max(s for n, (a, s) in files.items() if not n.endswith('.wav')))} per file")
 if not FFMPEG:
     print("note: without ffmpeg the sounds stay uncompressed")

@@ -12,7 +12,7 @@ RUN git --git-dir=/git -c safe.directory=/git log --first-parent -60 -z \
 FROM rust:1-slim-trixie AS build
 RUN rustup target add wasm32-unknown-unknown \
  && apt-get update \
- && apt-get install -y --no-install-recommends binaryen ffmpeg python3 \
+ && apt-get install -y --no-install-recommends binaryen brotli ffmpeg python3 \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY Cargo.toml Cargo.lock build.rs ./
