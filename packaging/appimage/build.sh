@@ -26,6 +26,8 @@ mkdir -p "$share"
 # all of it, so that a new folder can't be forgotten
 cp -r assets data docs/ASSETS.md docs/PLACES.md "$DIR/usr/share/bosco-tech-fpv/"
 rm -rf "$DIR/usr/share/bosco-tech-fpv/data/photos"
+# they are inside the program (src/airframe.rs)
+rm -rf "$DIR/usr/share/bosco-tech-fpv/assets/models"
 install -m755 packaging/appimage/AppRun "$DIR/AppRun"
 install -m644 packaging/appimage/bosco-tech-fpv.desktop "$DIR/"
 install -m644 assets/logo.svg "$DIR/bosco-tech-fpv.svg"
