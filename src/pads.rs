@@ -6,12 +6,14 @@ use super::{pad_binds_defaults, AxisCal, PadBinds, PadCal};
 const FULL: AxisCal = AxisCal { min: -32767.0, max: 32767.0 };
 
 /// Name parts of FPV radios and of modules that act as a joystick.
-const RADIOS: [&str; 26] = [
+const RADIOS: [&str; 24] = [
     "radiomaster", "jumper", "edgetx", "opentx", "expresslrs", "elrs", "frsky", "taranis", "horus", "flysky", "betafpv", "literadio", "iflight", "commando", "tbs", "tango", "mambo", "tx16", "tx12", "tx15",
     "boxer", "zorro", "t-lite", "t-pro",
-    // USB ids: EdgeTX and OpenTX, and OpenTX before it had one of its own
-    "1209:4f54", "0483:5710",
 ];
+
+/// USB ids as devices.rs writes them (no browser does): EdgeTX and OpenTX, and
+/// OpenTX before it had one of its own.
+const RADIO_IDS: [&str; 2] = ["1209:4f54", "0483:5710"];
 
 /// Name parts of what is a gamepad for certain.
 const GAMEPADS: [&str; 11] = ["xbox", "x-box", "playstation", "dualshock", "dualsense", "wireless controller", "nintendo", "pro controller", "8bitdo", "gamepad", "game controller"];
@@ -24,7 +26,7 @@ pub fn is_gamepad(id: &str) -> bool {
 
 pub fn is_radio(id: &str) -> bool {
     let id = id.to_lowercase();
-    RADIOS.iter().any(|r| id.contains(r))
+    RADIOS.iter().chain(&RADIO_IDS).any(|r| id.contains(r))
 }
 
 /// The axes of a radio, in the order pitch, roll, yaw, throttle: AETR as nearly
@@ -172,6 +174,7 @@ mod tests {
         let elrs = |a: &[f32]| preset("ExpressLRS Joystick", false, a).unwrap().ax;
         assert_eq!(elrs(&[0.0, 0.0, -1.0, -1.0, 0.0, -1.0, 0.0, 0.0]), [1, 0, 4, 3]);
         assert_eq!(elrs(&[0.0, 0.0, -1.0, -1.0, -1.0, 0.0, 0.0, 0.0]), [1, 0, 5, 4]);
+        assert!(is_radio("Joystick 1209:4F54") && !is_radio("Joystick 1209:0001"));
         assert!(!is_radio("Xbox Wireless Controller") && !is_radio("Pro Controller") && !is_radio("DualSense Wireless Controller"));
     }
 
