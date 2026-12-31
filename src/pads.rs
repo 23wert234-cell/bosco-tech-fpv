@@ -1,5 +1,5 @@
-//! Controllers in the browser, by cable or Bluetooth: which axis is what
-//! without a calibration, and the touch sticks as one more controller.
+//! Which axis of a controller is what without a calibration: in the browser of
+//! all of them, on the desktop of radios; and the touch sticks as one more.
 //! An axis is -1..1 here, up is negative as browsers have it.
 use super::{pad_binds_defaults, AxisCal, PadBinds, PadCal};
 
@@ -11,9 +11,36 @@ const RADIOS: [&str; 24] = [
     "boxer", "zorro", "t-lite", "t-pro",
 ];
 
+/// USB ids as devices.rs writes them (no browser does): EdgeTX and OpenTX, and
+/// OpenTX before it had one of its own.
+const RADIO_IDS: [&str; 2] = ["1209:4f54", "0483:5710"];
+
+/// Name parts of what is a gamepad for certain.
+const GAMEPADS: [&str; 11] = ["xbox", "x-box", "playstation", "dualshock", "dualsense", "wireless controller", "nintendo", "pro controller", "8bitdo", "gamepad", "game controller"];
+
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub fn is_gamepad(id: &str) -> bool {
+    let id = id.to_lowercase();
+    !is_radio(&id) && GAMEPADS.iter().any(|g| id.contains(g))
+}
+
 pub fn is_radio(id: &str) -> bool {
     let id = id.to_lowercase();
-    RADIOS.iter().any(|r| id.contains(r))
+    RADIOS.iter().chain(&RADIO_IDS).any(|r| id.contains(r))
+}
+
+/// The axes of a radio, in the order pitch, roll, yaw, throttle: AETR as nearly
+/// all have it. But if one of the first four lies at its bottom, that is the
+/// throttle, and the others follow in the order aileron, elevator, rudder.
+fn channels(axes: &[f32]) -> [usize; 4] {
+    let mut low = (0..4).filter(|&i| axes.get(i).is_some_and(|v| *v < -0.8));
+    let thr = match (low.next(), low.next()) {
+        (Some(i), None) => i,
+        _ => 2,
+    };
+    let mut rest = (0..4).filter(|&i| i != thr);
+    let [roll, pitch, yaw] = std::array::from_fn(|_| rest.next().unwrap());
+    [pitch, roll, yaw, thr]
 }
 
 fn cal(kind: u8, ax: [usize; 4], sgn: [f32; 4]) -> PadCal {
@@ -34,18 +61,18 @@ pub fn preset(id: &str, standard: bool, axes: &[f32]) -> Option<PadCal> {
     let n = axes.len();
     let at = |i: usize| axes.get(i).copied().unwrap_or(0.0);
     if is_radio(id) && n >= 4 {
-        let (yaw, thr) = if standard {
+        let [pitch, roll, yaw, thr] = if standard {
             // Android took it for a gamepad and has put four axes in order
-            (3, 2)
+            [1, 0, 3, 2]
         } else if id.to_lowercase().contains("expresslrs") && n >= 6 {
             // the module sends channel 5 and 6 in between, 3.x and 4.x in
             // different places; the throttle is the one that is down
-            if at(3) < -0.8 && at(4).abs() < 0.2 { (4, 3) } else { (5, 4) }
+            if at(3) < -0.8 && at(4).abs() < 0.2 { [1, 0, 4, 3] } else { [1, 0, 5, 4] }
         } else {
-            (3, 2)
+            channels(axes)
         };
         // up is up on a radio
-        return Some(cal(1, [1, 0, yaw, thr], [1.0, 1.0, -1.0, 1.0]));
+        return Some(cal(1, [pitch, roll, yaw, thr], [1.0, 1.0, -1.0, 1.0]));
     }
     if standard || n < 4 {
         return None;
@@ -147,6 +174,7 @@ mod tests {
         let elrs = |a: &[f32]| preset("ExpressLRS Joystick", false, a).unwrap().ax;
         assert_eq!(elrs(&[0.0, 0.0, -1.0, -1.0, 0.0, -1.0, 0.0, 0.0]), [1, 0, 4, 3]);
         assert_eq!(elrs(&[0.0, 0.0, -1.0, -1.0, -1.0, 0.0, 0.0, 0.0]), [1, 0, 5, 4]);
+        assert!(is_radio("Joystick 1209:4F54") && !is_radio("Joystick 1209:0001"));
         assert!(!is_radio("Xbox Wireless Controller") && !is_radio("Pro Controller") && !is_radio("DualSense Wireless Controller"));
     }
 

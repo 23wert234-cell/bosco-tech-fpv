@@ -20,7 +20,19 @@ pub struct Walk {
     still: ([f32; 8], f32),
     /// for how long it has been here again; None as long as it is gone
     here: Option<f32>,
+    /// a radio: what jumps from one end to the other is a switch
+    pub switches: bool,
+    /// the axes a frame ago, and those that jumped and have not come back
+    was: Option<[f32; 8]>,
+    thrown: [bool; 8],
+    /// where the axes lay when one last moved, and for how long since
+    quiet: ([f32; 8], f32),
 }
+
+/// As fast as no thumb: more than half of the travel from one frame to the next.
+const JUMP: f32 = 0.45 * 65534.0;
+/// Without any movement for so long somebody needs help.
+const LONG: f32 = 10.0;
 
 /// A controller that comes back tells its axes one by one.
 const SETTLES: f32 = 0.3;
@@ -36,6 +48,10 @@ impl Walk {
         armed: false,
         still: ([0.0; 8], 0.0),
         here: None,
+        switches: false,
+        was: None,
+        thrown: [false; 8],
+        quiet: ([0.0; 8], 0.0),
     };
 
     /// From the start, with the sticks as they lie now.
@@ -43,6 +59,22 @@ impl Walk {
         let mut w = Walk { rest: raw.map_or([0.0; 8], |r| r.map(f32::from)), here: raw.map(|_| SETTLES), armed: raw.is_some(), ..Self::NEW };
         w.record(raw);
         w
+    }
+
+    /// For a radio or not.
+    pub fn of(self, radio: bool) -> Walk {
+        Walk { switches: radio, ..self }
+    }
+
+    /// The arrow is there, and nothing at all has moved for a long time.
+    pub fn stuck(&self) -> bool {
+        self.quiet.1 >= LONG
+    }
+
+    /// Does one of the first axes lie at the top, although a radio has to begin
+    /// with its throttle at the bottom?
+    pub fn starts_high(&self) -> bool {
+        self.switches && self.step == 0 && self.rest[..4].iter().any(|v| *v > 0.8 * 32767.0)
     }
 
     /// Every axis is recorded on all pages, so nothing that is moved is lost.
@@ -57,7 +89,10 @@ impl Walk {
     /// largest way from the rest counts, so sticks with other axes or other
     /// directions than usual end up right.
     pub fn follow(&mut self, raw: Option<[i16; 8]>, max: &[f32; 8], dt: f32) -> bool {
+        let moved = raw.is_some_and(|r| r.iter().zip(self.quiet.0).any(|(v, q)| (*v as f32 - q).abs() > 2500.0));
+        self.quiet = if moved { (raw.unwrap().map(f32::from), 0.0) } else { (self.quiet.0, self.quiet.1 + dt) };
         let Some(r) = raw.map(|r| r.map(f32::from)) else {
+            self.was = None;
             self.here = None;
             self.armed = false;
             return false;
@@ -70,11 +105,19 @@ impl Walk {
         if self.here.replace(here).is_some_and(|t| t < SETTLES) {
             self.rest = r;
         }
+        if self.switches {
+            for a in 0..8 {
+                let back = (r[a] - self.rest[a]).abs() < 0.1 * 32767.0;
+                let jumps = (r[a] - self.was.unwrap_or(self.rest)[a]).abs() > JUMP;
+                self.thrown[a] = !back && (self.thrown[a] || jumps);
+            }
+            self.was = Some(r);
+        }
         let th = (max.iter().copied().fold(0.25, f32::max) * 0.2).max(100.0);
         let known = |a: usize| self.ax.iter().flatten().any(|&k| k == a);
         // an axis that has its place can't be the next one too
         let (mut best, mut d) = (None, 0.0f32);
-        for a in (0..8).filter(|&a| !known(a)) {
+        for a in (0..8).filter(|&a| !known(a) && !self.thrown[a]) {
             if (r[a] - self.rest[a]).abs() > d.abs() {
                 (best, d) = (Some(a), r[a] - self.rest[a]);
             }
@@ -321,7 +364,7 @@ mod tests {
     #[test]
     fn skipping_gives_the_usual_axes() {
         let _g = quiet();
-        for (name, kind, mut p) in [("gamepad", 0, GAMEPAD), ("radio", 1, Pad { up: [-1.0, 1.0, 1.0, -1.0], ..RADIO })] {
+        for (name, kind, mut p) in [("gamepad", 0, GAMEPAD), ("radio", 1, Pad { ax: [1, 0, 3, 2], ..RADIO })] {
             let mut w = Walk::start(p.raw());
             w.record(p.raw());
             p.right(w.result(kind, kind == 0, &p.range()), name);
@@ -370,6 +413,82 @@ mod tests {
                 assert!((got - want).abs() < 1e-4, "limit {limit}, stick at {at}: {got} instead of {want}");
             }
         }
+    }
+
+    /// AETR with switches on the channels above, as EdgeTX has it.
+    const EDGETX: Pad = Pad { ax: [1, 0, 3, 2], ..RADIO };
+
+    /// Somebody throws switches while the arrows are followed, one stays there;
+    /// the sticks tremble as real ones do.
+    #[test]
+    fn a_switch_is_no_stick() {
+        let _g = quiet();
+        let mut p = EDGETX;
+        let mut sw = [-FULL, FULL, -FULL, 0.0];
+        let raw = |p: &mut Pad, sw: &[f32; 4], f: usize| {
+            p.raw().map(|mut r| {
+                (0..4).for_each(|i| r[4 + i] = sw[i] as i16);
+                (0..4).for_each(|i| r[i] = (r[i] as i32 + if f % 2 == 0 { 200 } else { -200 }).clamp(-32767, 32767) as i16);
+                r
+            })
+        };
+        let mut w = Walk::start(raw(&mut p, &sw, 0)).of(true);
+        for (k, i) in [3, 2, 0, 1].into_iter().enumerate() {
+            // thrown between the arrows: from end to end, to the middle, back
+            sw[k] = if sw[k] == 0.0 { FULL } else { -sw[k] };
+            for f in 0..60 {
+                let r = raw(&mut p, &sw, f);
+                w.record(r);
+                w.follow(r, &p.max, DT);
+            }
+            assert_eq!(w.step, k, "switch {k} was taken for a stick");
+            if k == 1 {
+                sw[k] = 0.0;
+            }
+            for to in [1.0, if i == 3 { 1.0 } else { 0.0 }] {
+                let from = p.at[i];
+                for f in 1..=45 {
+                    p.at[i] = from + (to - from) * (f as f32 / 15.0).min(1.0);
+                    let r = raw(&mut p, &sw, f);
+                    w.record(r);
+                    if w.step < 4 {
+                        w.follow(r, &p.max, DT);
+                    }
+                }
+            }
+            assert_eq!(w.step, k + 1, "stick {i}");
+        }
+        assert_eq!(w.ax, [[2, 3], [1, 0]]);
+        p.right(w.result(1, false, &p.range()), "radio with switches");
+    }
+
+    /// In all four modes the channel is what counts, not the hand.
+    #[test]
+    fn skipping_the_arrows_never_turns_the_throttle_round() {
+        let _g = quiet();
+        let mut p = EDGETX;
+        let cal = Walk::start(p.raw()).of(true).result(1, false, &p.range());
+        assert_eq!((cal.ax, cal.sgn), ([1, 0, 3, 2], [1.0, 1.0, -1.0, 1.0]));
+        assert_eq!(p.flies(cal, [0.0, 0.0, 0.0, -1.0])[0], 0.0);
+    }
+
+    #[test]
+    fn the_page_says_when_nothing_moves() {
+        let mut p = EDGETX;
+        let mut w = Walk::start(p.raw()).of(true);
+        let wait = |w: &mut Walk, raw: Option<[i16; 8]>, s: f32| (0..(s / DT) as usize).for_each(|_| _ = w.follow(raw, &[0.25; 8], DT));
+        wait(&mut w, p.raw(), 9.0);
+        assert!(!w.stuck());
+        wait(&mut w, p.raw(), 1.5);
+        assert!(w.stuck() && !w.starts_high());
+        p.go(&mut w, 3, 1.0);
+        assert!(!w.stuck() && w.step == 1);
+        // nor does it wait in silence for one that sends nothing at all
+        wait(&mut w, None, 11.0);
+        assert!(w.stuck());
+        // a throttle that lies at the top
+        p.at[3] = 1.0;
+        assert!(Walk::start(p.raw()).of(true).starts_high());
     }
 
     /// Files saved before stay as they are.
