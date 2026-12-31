@@ -297,10 +297,12 @@ mod tests {
     fn a_slow_screen_is_no_slow_game() {
         let p = |hz| Pace { hz, ..Default::default() };
         assert_eq!([p(Some(50.0)).most(0), p(Some(50.0)).most(60), p(Some(144.0)).most(60), p(None).most(0), p(None).most(120)], [50, 50, 60, 0, 120]);
-        let mut w = crate::light::Watch::default();
-        let most = p(Some(48.0)).most(0);
-        assert!(!(0..2000).any(|_| w.slow(1.0 / 48.0, 1, most)), "48 FPS on a screen of 48 Hz");
-        let mut w = crate::light::Watch::default();
-        assert!((0..2000).any(|_| w.slow(1.0 / 40.0, 1, most)), "40 FPS there are slow");
+        let cap = p(Some(48.0)).most(0);
+        let slow = |fps: f32| {
+            let mut w = crate::light::Watch::default();
+            (0..2000).any(|_| w.frame(&crate::light::Flown { dt: 1.0 / fps, work: None, level: 1, cap, map: "", busy: false }))
+        };
+        assert!(!slow(48.0), "48 FPS on a screen of 48 Hz");
+        assert!(slow(40.0), "40 FPS there are slow");
     }
 }

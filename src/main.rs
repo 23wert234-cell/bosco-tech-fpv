@@ -2299,10 +2299,13 @@ struct Opts {
     /// files migrate to MEDIUM (2)
     #[serde(default = "default_rt")]
     rt: usize,
-    /// the game may lower `rt` once if the first seconds are slow; a choice in
+    /// the game may lower `rt` while it is slow and bring it back; a choice in
     /// the menu ends that (none: a file from before)
     #[serde(default)]
     rt_auto: Option<bool>,
+    /// `rt` and `rscale` before the game lowered them; 0, 0 if it did not
+    #[serde(default)]
+    own_light: [usize; 2],
     /// graphics scalability preset (0=LOW .. 4=EPIC)
     #[serde(default = "default_gfx_preset")]
     gfx_preset: usize,
@@ -2710,6 +2713,7 @@ fn opts_defaults() -> Opts {
         rscale: default_rscale(),
         rt: default_rt(),
         rt_auto: Some(true),
+        own_light: [0, 0],
         gfx_preset: default_gfx_preset(),
         foliage_q: default_qual(),
         grass_q: default_grass(),
@@ -12713,7 +12717,9 @@ async fn main() {
     let rscale_env: Option<usize> = hook::var("BOSCO_RSCALE").ok().and_then(|v| v.parse().ok());
     let mut set_rt = od.rt;
     let mut set_rt_auto = true;
-    let mut watch = light::Watch::default();
+    // what the player had before the watch lowered it
+    let mut own_light = [0usize; 2];
+    let (mut watch, mut meter) = (light::Watch::default(), meter::Meter::default());
     // what it lowered, and how long to say so
     let mut slow_note = (String::new(), 0.0f32);
     let mut bench = std::env::args().any(|a| a == "--benchmark").then(light::Bench::new).filter(|_| light::ON);
@@ -12839,6 +12845,7 @@ async fn main() {
         set_rscale = o.rscale.min(RENDER_SCALES.len() - 1);
         set_rt = o.rt.min(RT_QUALITY_NAMES.len() - 1);
         set_rt_auto = o.rt_auto.unwrap_or(o.rt == default_rt());
+        own_light = [o.own_light[0].min(RT_QUALITY_NAMES.len() - 1), o.own_light[1].min(RENDER_SCALES.len() - 1)];
         set_gfx = o.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
         look::set_quality(set_gfx);
         set_foliage = o.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
@@ -12928,6 +12935,7 @@ async fn main() {
                 rscale: set_rscale,
                 rt: set_rt,
                 rt_auto: Some(set_rt_auto),
+                own_light,
                 gfx_preset: set_gfx,
                 foliage_q: set_foliage,
                 grass_q: set_grass,
@@ -12970,7 +12978,7 @@ async fn main() {
             (set_vol_wind, set_vol_crash, set_alarms, set_vol_alarms) = (o.vol_wind, o.vol_crash, o.alarms, o.vol_alarms);
             (set_vtx, set_vtx_preset, set_vtx_intensity, set_goggle, set_dyn_fov) = (o.vtx, o.vtx_preset as usize, o.vtx_intensity, o.goggle, o.dyn_fov);
             (set_tod, set_night) = (o.time_of_day, o.time_of_day == 5);
-            (set_gfx, set_rscale, set_rt, set_rt_auto) = (o.gfx_preset, o.rscale, o.rt, o.rt_auto == Some(true));
+            (set_gfx, set_rscale, set_rt, set_rt_auto, own_light) = (o.gfx_preset, o.rscale, o.rt, o.rt_auto == Some(true), o.own_light);
             (set_foliage, set_grass, set_water, set_post, set_vdist) = (o.foliage_q, o.grass_q, o.water_q, o.post_fx, o.view_dist);
             (set_fps, set_vsync, set_replay, set_update_check) = (o.fps_cap, o.vsync, o.replay_buf, o.update_check);
             (set_prop_dmg, set_after_crash, set_crash_replay, set_batt_sim) = (o.prop_dmg, o.after_crash, o.crash_replay, o.batt_sim);
@@ -15059,6 +15067,19 @@ async fn main() {
                         lent.lend(shelf::CLASS, &mut set_drone_class, craft);
                     }
                     race_mode = if f.race() { 0 } else { 1 };
+                }
+                if set_rt_auto && bench.is_none() && light::ON {
+                    let map = &own.as_ref().unwrap_or(&worlds[sel_world]).world;
+                    let free = race_mode == 1 && mp_client.is_none();
+                    let up = watch.begin(map, free) && recorder.time().is_none();
+                    if let Some(to) = light::step_up((set_rt, set_rscale), own_light).filter(|_| up) {
+                        slow_note = (if to.0 > set_rt { format!("FAST ENOUGH: LIGHTING BACK TO {}", RT_QUALITY_NAMES[to.0]) } else { format!("FAST ENOUGH: RENDER SCALE BACK TO {:.2}x", RENDER_SCALES[to.1]) }, 5.0);
+                        (set_rt, set_rscale) = to;
+                        watch.raised(map);
+                        // (its materials are made with the map)
+                        look::set_light(light::level(set_rt) > 0);
+                        save_now!();
+                    }
                 }
                 set_night = set_tod == 5;
                 let w = own.as_ref().unwrap_or(&worlds[sel_world]);
@@ -17182,21 +17203,34 @@ async fn main() {
             if b.frame(calls, std::mem::take(&mut bench_shadows), lit.loading() || countdown > 0.0, &cur_pal.world, &set) {
                 std::process::exit(0);
             }
-        } else if set_rt_auto && !menu && !paused && !photo && cam_hook.is_none() && watch.slow(get_frame_time(), light::level(set_rt) + (set_rscale == 1) as usize, pace.most(FPS_CAPS[set_fps])) {
-            // fewer dots only when there is no light left to save on
-            if light::level(set_rt) > 0 {
-                set_rt -= 1;
-                slow_note.0 = format!("SLOW: LIGHTING NOW {}  -  OPTIONS > PICTURE", RT_QUALITY_NAMES[set_rt]);
+        } else if set_rt_auto && light::ON {
+            if menu || paused || photo || cam_hook.is_some() {
+                watch.rest();
             } else {
-                set_rscale = 0;
-                slow_note.0 = format!("SLOW: RENDER SCALE NOW {:.2}x  -  OPTIONS, VIDEO", RENDER_SCALES[set_rscale]);
+                let racing = (race_mode != 1 || mp_client.is_some()) && countdown <= 0.0 && !drone.finished;
+                let flown = light::Flown {
+                    dt: get_frame_time(),
+                    // (only who may get something back is asked how hard it works)
+                    work: light::step_up((set_rt, set_rscale), own_light).and_then(|_| meter.work()),
+                    level: light::level(set_rt) + (set_rscale == 1) as usize,
+                    cap: pace.most(FPS_CAPS[set_fps]),
+                    map: &cur_pal.world,
+                    busy: racing || recorder.time().is_some(),
+                };
+                if watch.frame(&flown) {
+                    let to = light::step_down((set_rt, set_rscale), &mut own_light);
+                    slow_note.0 = if to.0 < set_rt { format!("SLOW: LIGHTING NOW {}  -  OPTIONS > PICTURE", RT_QUALITY_NAMES[to.0]) } else { format!("SLOW: RENDER SCALE NOW {:.2}x  -  OPTIONS, VIDEO", RENDER_SCALES[to.1]) };
+                    (set_rt, set_rscale) = to;
+                    slow_note.1 = 5.0;
+                    save_now!();
+                }
             }
-            slow_note.1 = 5.0;
-            save_now!();
         }
         if light::FULL.swap(false, std::sync::atomic::Ordering::Relaxed) && set_rt > 1 && bench.is_none() {
             eprintln!("light: no memory left on the card, one step down");
             set_rt -= 1;
+            // (and it does not come back)
+            own_light[0] = own_light[0].min(set_rt);
             save_now!();
         }
         let mut lights = light::level(set_rt);
