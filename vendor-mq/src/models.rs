@@ -107,11 +107,15 @@ pub struct StaticMesh {
     texture: Option<Texture2D>,
     vertices: usize,
     parts: Vec<MeshPart>,
+    /// the box around every `BLOCK` parts
+    blocks: Vec<(Vec3, Vec3)>,
 }
 
 impl StaticMesh {
     /// Indices per cullable part: 64 triangles.
     const PART: usize = 192;
+    /// Parts that `draw_near_first` keeps together.
+    const BLOCK: usize = 8;
 
     pub fn new(mesh: &Mesh) -> StaticMesh {
         let ctx = crate::get_quad_context();
@@ -126,7 +130,7 @@ impl StaticMesh {
             miniquad::BufferSource::slice(&mesh.indices[..]),
         );
         let mut start = 0;
-        let parts = mesh
+        let parts: Vec<MeshPart> = mesh
             .indices
             .chunks(Self::PART)
             .map(|ix| {
@@ -142,7 +146,12 @@ impl StaticMesh {
                 part
             })
             .collect();
+        let blocks = parts
+            .chunks(Self::BLOCK)
+            .map(|b| b.iter().fold((Vec3::MAX, Vec3::MIN), |a, p| (a.0.min(p.min), a.1.max(p.max))))
+            .collect();
         StaticMesh {
+            blocks,
             vertex_buffer,
             index_buffer,
             texture: mesh.texture.clone(),
@@ -174,7 +183,10 @@ impl StaticMesh {
     pub fn draw_near_first(&self, eye: Vec3, sees: impl Fn(Vec3, Vec3) -> bool) {
         let mut blocks: Vec<(f32, &[MeshPart])> = self
             .parts
-            .chunks(8)
+            .chunks(Self::BLOCK)
+            .zip(&self.blocks)
+            .filter(|(_, (lo, hi))| sees(*lo, *hi))
+            .map(|(b, _)| b)
             .map(|b| (b.iter().map(|p| eye.distance_squared(eye.clamp(p.min, p.max))).fold(f32::MAX, f32::min), b))
             .collect();
         blocks.sort_by(|a, b| a.0.total_cmp(&b.0));

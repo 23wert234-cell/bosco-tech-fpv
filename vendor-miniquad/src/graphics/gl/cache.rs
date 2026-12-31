@@ -43,9 +43,24 @@ pub struct GlCache {
     pub color_write: ColorMask,
     pub cull_face: CullFace,
     pub attributes: [Option<CachedAttribute>; MAX_VERTEX_ATTRIBUTES],
+    /// The vertex array that `index_buffer` and `attributes` tell about, and
+    /// the one in use.
+    pub main_array: GLuint,
+    pub array: GLuint,
 }
 
 impl GlCache {
+    pub fn bind_array(&mut self, array: GLuint) {
+        if self.array != array {
+            self.array = array;
+            unsafe { glBindVertexArray(array) };
+        }
+    }
+
+    pub fn main_array(&mut self) {
+        self.bind_array(self.main_array);
+    }
+
     pub fn bind_buffer(&mut self, target: GLenum, buffer: GLuint, index_type: Option<u32>) {
         if target == GL_ARRAY_BUFFER {
             if self.vertex_buffer != buffer {
@@ -55,6 +70,7 @@ impl GlCache {
                 }
             }
         } else {
+            self.main_array();
             if self.index_buffer != buffer {
                 self.index_buffer = buffer;
                 unsafe {
@@ -136,6 +152,7 @@ impl GlCache {
     }
 
     pub fn clear_vertex_attributes(&mut self) {
+        self.main_array();
         for attr_index in 0..MAX_VERTEX_ATTRIBUTES {
             let cached_attr = &mut self.attributes[attr_index];
 
