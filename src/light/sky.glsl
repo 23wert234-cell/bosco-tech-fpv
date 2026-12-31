@@ -18,7 +18,8 @@
             float rim = pow(cos_p, 12.0) * (1.0 - cov);
             vec3 col = LtSun * (0.20 + 0.16 * (1.0 - shade) + 0.9 * rim) + LtAmb * 0.75;
             cover = cov * smoothstep(0.015, 0.18, rd.y) * mix(0.72 + 0.25 * shut, 0.30 + 0.25 * shut, night);
-            col = mix(col, (LtSun * (0.10 + 0.15 * (1.0 - shade) + 0.5 * rim) + LtAmb * 0.62) * mix(1.0, 0.70 + 0.55 * sky_fbm(cuv * 0.8 + 4.0), 1.0 - night), shut);
+            // (only looked at where it counts)
+            if (shut > 0.5) col = (LtSun * (0.10 + 0.15 * (1.0 - shade) + 0.5 * rim) + LtAmb * 0.62) * mix(1.0, 0.70 + 0.55 * sky_fbm(cuv * 0.8 + 4.0), 1.0 - night);
             sky = mix(sky, col, cover);
         }
     }
