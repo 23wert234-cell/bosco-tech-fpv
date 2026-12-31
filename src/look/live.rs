@@ -42,6 +42,7 @@ impl Look {
             *sun = 0.25 + 0.375 * (self.light.lit(up(0.9)) + self.light.lit(up(0.6)));
         }
         self.turf.clear();
+        self.grown = false;
     }
 
     /// Pieces go, and the buffers nothing is drawn from any more.
@@ -90,6 +91,7 @@ pub fn build(f: impl FnOnce(&Ground) -> (Kit, Option<Grow>)) {
         look.stand = look.woods.len();
         look.woods.extend(held);
         look.turf.clear();
+        look.grown = false;
     });
 }
 

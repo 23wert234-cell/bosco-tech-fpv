@@ -503,6 +503,8 @@ struct Look {
     /// the sun worked out beforehand, for grass and the old light
     light: Arc<shade::Lit>,
     garden: Garden,
+    /// there was a picture of it
+    grown: bool,
     /// grass by squares, made as one comes by: leaves seen from further off,
     /// those close by, stones
     turf: std::collections::HashMap<(i32, i32), Option<Turf>>,
@@ -1505,7 +1507,7 @@ impl Look {
             t.set_filter(FilterMode::Linear);
             (t, at)
         });
-        let mut look = Look { sets: [None, None], style: s.style, packs, parts, named, air, lamps, tex_of, shade: None, cast: [None, None], sun, want, axes, size, squares, stock, stand: woods.len(), woods, leaves, stones, light: Arc::new(c.light), garden: Default::default(), turf: Default::default() };
+        let mut look = Look { sets: [None, None], style: s.style, packs, parts, named, air, lamps, tex_of, shade: None, cast: [None, None], sun, want, axes, size, squares, stock, stand: woods.len(), woods, leaves, stones, light: Arc::new(c.light), garden: Default::default(), grown: false, turf: Default::default() };
         look.put(lit, mats, reads);
         look
     }
@@ -2048,17 +2050,19 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, lit: &crate::light::Lit, s
         if scene.grass.is_some() {
             let far = if low { 26.0 * reach.min(1.0) } else { 52.0 * reach.min(1.35) };
             let wide = far + S;
+            let high = cam.y - scene.ground.at(cam.x, cam.z);
             let c = |v: f32| (v / S).floor() as i32;
             let mut near: Vec<(f32, (i32, i32))> = (c(cam.x - wide)..=c(cam.x + wide)).flat_map(|x| (c(cam.z - wide)..=c(cam.z + wide)).map(move |z| (x, z))).filter_map(|(x, z)| {
                 let lo = vec2(x as f32, z as f32) * S;
                 let q = vec2(cam.x, cam.z);
                 let d = q.distance(q.clamp(lo, lo + S));
-                (d < wide && cam.y - scene.ground.at(cam.x, cam.z) < far * 1.5).then_some((d, (x, z)))
+                (d < wide && high < wide * 1.5).then_some((d, (x, z)))
             }).collect();
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
             // made before they come close enough to be seen
             let soon = near.iter().map(|n| n.1).filter(|q| !look.turf.contains_key(q));
-            if look.turf.is_empty() {
+            // (the first picture has some at once)
+            if !std::mem::replace(&mut look.grown, true) {
                 for q in soon.take(12).collect::<Vec<_>>() {
                     let bed = Bed::new(scene, &look.light, q);
                     look.turf.insert(q, bed.map(|b| b.upload(&look.leaves, &look.stones)));
@@ -2072,7 +2076,7 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, lit: &crate::light::Lit, s
             if look.turf.len() > 220 {
                 look.turf.retain(|q, _| near.iter().any(|n| n.1 == *q));
             }
-            near.retain(|n| n.0 < far);
+            near.retain(|n| n.0 < far && high < far * 1.5);
             for mat in [Mat::Rock, Mat::Plants] {
                 let Some(m) = mats[mat as usize].as_ref() else { continue };
                 gl_use_material(m);
