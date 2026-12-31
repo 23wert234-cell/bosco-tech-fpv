@@ -68,9 +68,34 @@ pub fn head(step: usize, title: &str, say: &str) {
     draw_text(say, x, 136.0, 18.0, SOFT);
 }
 
+/// A radio that is there and sends no sticks.
+pub const NO_STICKS: [&str; 5] = [
+    "It is found, but it sends no sticks.",
+    "On a radio with EdgeTX: MODEL SETUP > USB JOYSTICK > MODE: CLASSIC.",
+    "(ADVANCED only sends the channels that are set to AXIS there.)",
+    "Then pull the cable, plug it in again and choose USB JOYSTICK (HID).",
+    "This page goes on by itself.",
+];
+/// A radio that is not there.
+const NOT_THERE: [&str; 2] = ["Switch the radio on first, then plug it in at its USB socket for data", "and choose USB JOYSTICK (HID) on its screen, not STORAGE or SERIAL."];
+/// The arrow has been there for a while and nothing moved.
+const STUCK_RADIO: [&str; 3] = [
+    "Nothing moves. On the radio: is a model chosen whose channels 1 to 4 are the sticks?",
+    "MODEL SETUP > USB JOYSTICK > MODE has to be CLASSIC. Then plug it in again.",
+    "BACKSPACE: choose another controller.",
+];
+const STUCK_PAD: [&str; 2] = ["Nothing moves. Is it switched on, and is it the right one?", "BACKSPACE: choose another controller."];
+
+fn say_all(lines: &[&str], x: f32, y: f32, col: Color) {
+    for (i, t) in lines.iter().enumerate() {
+        draw_text(t, x, y + i as f32 * 22.0, 17.0, col);
+    }
+}
+
 /// First page. `names`: the controllers found, `dev` and `kind` the chosen
 /// ones, `alarm`: somebody chose a controller although there is none.
-pub fn choose(names: &[String], dev: usize, kind: usize, alarm: bool) {
+/// `no_sticks`: the chosen one has no axes at all.
+pub fn choose(names: &[String], dev: usize, kind: usize, alarm: bool, no_sticks: bool) {
     let (sw, sh) = (screen_width(), screen_height());
     let (x, w) = (left(sw), wide(sw));
     head(1, "WHAT DO YOU FLY WITH?", "Choose your controller and what kind it is.");
@@ -95,6 +120,11 @@ pub fn choose(names: &[String], dev: usize, kind: usize, alarm: bool) {
     }
     if names.is_empty() {
         draw_text("No controller found. Plug one in, or choose SKIP.", x, 294.0, 18.0, if alarm { ORANGE } else { SOFT });
+        if kind == 1 {
+            say_all(&NOT_THERE, x, 322.0, SOFT);
+        }
+    } else if no_sticks {
+        say_all(&NO_STICKS, x, 288.0 + names.len() as f32 * 40.0, ORANGE);
     }
     draw_text("A/D KIND    W/S CONTROLLER    ENTER GOES ON    ESC SKIPS", x, sh - 40.0, 14.0, SOFT);
 }
@@ -105,14 +135,30 @@ fn fields(sw: f32) -> [Vec2; 2] {
     [vec2(x + w * 0.25, 300.0), vec2(x + w * 0.75, 300.0)]
 }
 
+/// What is wrong on the second page.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Trouble {
+    None,
+    Gone,
+    NoSticks,
+    Stuck,
+    /// a radio that did not begin with the throttle at the bottom
+    High,
+}
+
 /// Second page. `radio`: its throttle has to start at the bottom. `step`: 0 left up, 1 left right, 2 right up, 3 right right;
 /// `found`: axis and direction for each stick, up and right.
-pub fn directions(step: usize, found: [[Option<(usize, bool)>; 2]; 2], radio: bool, connected: bool) {
+pub fn directions(step: usize, found: [[Option<(usize, bool)>; 2]; 2], radio: bool, trouble: Trouble) {
     let (sw, sh) = (screen_width(), screen_height());
     let (stick, up) = ((step / 2).min(1), step % 2 == 0);
-    let say = ["Push the LEFT stick up.", "Push the LEFT stick to the right.", "Push the RIGHT stick up.", "Push the RIGHT stick to the right."][step.min(3)];
-    let how = if radio && step == 0 { "Begin with the throttle all the way down." } else { "Then let it go back. The next one follows by itself." };
-    head(2, say, if connected { how } else { "The controller is gone. Plug it in again, and it goes on from here." });
+    // (the hands of a radio may have it the other way round)
+    let say = if radio {
+        ["Push the THROTTLE up.", "Push the YAW stick to the right.", "Push the PITCH stick up, away from you.", "Push the ROLL stick to the right."]
+    } else {
+        ["Push the LEFT stick up.", "Push the LEFT stick to the right.", "Push the RIGHT stick up.", "Push the RIGHT stick to the right."]
+    }[step.min(3)];
+    let how = if radio && step == 0 { "Begin with the throttle all the way down. Leave the switches alone." } else if radio { "The arrow shows it for mode 2. Then let it go back." } else { "Then let it go back. The next one follows by itself." };
+    head(2, say, if trouble == Trouble::Gone { "The controller is gone. Plug it in again, and it goes on from here." } else { how });
     for (s, c) in fields(sw).into_iter().enumerate() {
         let r = FIELD / 2.0;
         let on = s == stick;
@@ -135,6 +181,14 @@ pub fn directions(step: usize, found: [[Option<(usize, bool)>; 2]; 2], radio: bo
             };
             centred(&t, c.x, c.y + r + 28.0 + k as f32 * 24.0, 17.0, col);
         }
+    }
+    let y = 484.0;
+    match trouble {
+        Trouble::NoSticks => say_all(&NO_STICKS, left(sw), y, ORANGE),
+        Trouble::Stuck if radio => say_all(&STUCK_RADIO, left(sw), y, ORANGE),
+        Trouble::Stuck => say_all(&STUCK_PAD, left(sw), y, ORANGE),
+        Trouble::High => say_all(&["The throttle seems to be at the top. Pull it down, then BACKSPACE and ENTER."], left(sw), y, ORANGE),
+        _ => {}
     }
     button(next(sw, sh), "SKIP THIS", false);
     draw_text("ENTER SKIPS THIS PAGE    BACKSPACE GOES BACK", left(sw), sh - 58.0, 14.0, SOFT);

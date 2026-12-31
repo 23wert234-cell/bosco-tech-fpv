@@ -475,8 +475,8 @@ function draw_cal() {
                 h("div.bar", null, cancel, key_btn("\u2039 Back", "Backspace"), c.phase === 3 && key_btn("Limit", "KeyL", ".limit"), key_btn(c.phase === 2 ? "Skip" : "Save", "Enter", ".main"))));
     }
     if (c.phase === 1) return ui.querySelectorAll(".dev").forEach((e, i) => e.classList.toggle("sel", i === c.dev));
-    const [stick, way] = AXIS_STEPS[c.step];
-    ui.querySelector(".say").textContent = c.phase === 2 ? c.gone ? "The controller is gone. Connect it again, and it goes on from here." : c.radio && c.step === 0 ? "Throttle all the way down first. Then push the left stick up." : `Push the ${stick} ${way}, then let go.` : "All four bars should be full.";
+    const [stick, way] = AXIS_STEPS[c.step], hand = c.radio ? ["throttle", "yaw stick", "pitch stick", "roll stick"][c.step] : stick;
+    ui.querySelector(".say").textContent = c.phase === 2 ? c.gone ? "The controller is gone. Connect it again, and it goes on from here." : c.stuck ? (c.radio ? "Nothing moves. On the radio, set the USB joystick of the model to Classic, then connect it again." : "Nothing moves. Go back and choose another controller.") : c.radio && c.step === 0 ? "Throttle all the way down first. Then push it up." : `Push the ${hand} ${way}, then let go.` : "All four bars should be full.";
     const [pitch, roll, yaw, thr] = c.at;
     ui.querySelectorAll(".pad i").forEach((e, i) => { const [x, y] = i ? [roll, pitch] : [yaw, thr]; e.style.transform = `translate(${x * 1.4}%, ${-y * 1.4}%)`; });
     ui.querySelectorAll("progress").forEach((e, i) => e.value = c.full[i]);
