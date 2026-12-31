@@ -8487,24 +8487,24 @@ fn build_flocks(gates: &[Gate], kind: WorldKind, ground: impl Fn(f32, f32) -> f3
     }).collect()
 }
 
-/// Draw one bird: dark body and two wings flapping with speed (folded
-/// when perched), facing along its velocity
-fn draw_bird(b: &Bird, t: f32, k: f32) {
+/// One bird: dark body and two wings flapping with speed (folded when
+/// perched), facing along its velocity. Added to `to`: all are one draw call.
+fn add_bird(b: &Bird, t: f32, k: f32, to: &mut (Vec<Vertex>, Vec<u16>)) {
     let sp = b.v.length();
     let yaw = if sp > 0.3 { (-b.v.x).atan2(-b.v.z) } else { k };
     let flap = if sp > 0.8 { (t * (9.0 + sp * 0.4) + k * 2.1).sin() * 0.7 } else { -1.2 };
     let body = Color::new(0.10, 0.09, 0.09, 1.0);
     // crow-sized (about 1 m span) so a flock reads at a distance
     let m = Mat4::from_translation(b.p) * Mat4::from_rotation_y(yaw) * Mat4::from_scale(Vec3::splat(1.5));
-    unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
-    draw_cube(Vec3::ZERO, Vec3::new(0.10, 0.09, 0.32), None, body);
+    let mut cube = |m: Mat4, size: Vec3| {
+        let base = to.0.len() as u16;
+        to.0.extend(cube_vertices(Vec3::ZERO, size, body).map(|v| Vertex { position: m.transform_point3(v.position), ..v }));
+        to.1.extend(CUBE_INDICES.map(|i| base + i));
+    };
+    cube(m, Vec3::new(0.10, 0.09, 0.32));
     for s in [-1.0f32, 1.0] {
-        let w = Mat4::from_rotation_z(s * flap) * Mat4::from_translation(Vec3::new(s * 0.2, 0.0, 0.0));
-        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m * w);
-        draw_cube(Vec3::ZERO, Vec3::new(0.34, 0.015, 0.16), None, body);
-        unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+        cube(m * Mat4::from_rotation_z(s * flap) * Mat4::from_translation(Vec3::new(s * 0.2, 0.0, 0.0)), Vec3::new(0.34, 0.015, 0.16));
     }
-    unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
 }
 
 /// Floor below the posts of the gates. It takes a ray through all that is
@@ -10475,12 +10475,12 @@ fn build_sky(cam: Vec3, pal: &Palette) -> Mesh {
         (60.0, mix(pal.sky, zen, 0.6)),
         (90.0, c(zen)),
     ];
+    let round: [(f32, f32); SEG + 1] = std::array::from_fn(|k| k as f32 / SEG as f32 * std::f32::consts::TAU).map(|a: f32| (a.cos(), a.sin()));
     let mut vs = Vec::with_capacity(rings.len() * (SEG + 1));
     for (el, col) in rings {
         let (se, ce) = el.to_radians().sin_cos();
-        for k in 0..=SEG {
-            let a = k as f32 / SEG as f32 * std::f32::consts::TAU;
-            vs.push(Vertex::new2(cam + Vec3::new(a.cos() * ce, se, a.sin() * ce) * R, vec2(0.5, 0.5), col));
+        for (c, s) in round {
+            vs.push(Vertex::new2(cam + Vec3::new(c * ce, se, s * ce) * R, vec2(0.5, 0.5), col));
         }
     }
     let mut is = Vec::new();
@@ -17714,15 +17714,19 @@ async fn main() {
             }
             let t = pic_clock as f32;
             let dt = get_frame_time().min(0.05);
+            let mut shown = Default::default();
             for (k, f) in flocks.iter_mut().enumerate() {
                 if !paused && !photo {
                     f.step(drone.pos, t, dt, |x, z| terrain.height(x, z).max(0.0));
                 }
                 for (i, b) in f.birds.iter().enumerate() {
                     if b.p.distance(cam.position) < 300.0 && frustum.sees(b.p, 0.5) {
-                        draw_bird(b, t, k as f32 * 3.1 + i as f32);
+                        add_bird(b, t, k as f32 * 3.1 + i as f32, &mut shown);
                     }
                 }
+            }
+            if !shown.0.is_empty() {
+                draw_triangles(&shown.0, &shown.1, None);
             }
         }
         // splash droplets (issue #183): fall under gravity and fade
