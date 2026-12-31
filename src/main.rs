@@ -10216,6 +10216,19 @@ impl Looks {
     fn all(&self) -> impl Iterator<Item = &Material> {
         [&self.fog, &self.wall, &self.ground, &self.water, &self.sky, &self.foliage, &self.glare].into_iter().flatten()
     }
+
+    /// Has the driver finish all of them now: many wait with that until
+    /// something is drawn, and then the first look at the sun or at water
+    /// stood still for 40 ms. Nothing of it is seen.
+    fn warm(&self) {
+        set_camera(&Camera3D::default());
+        for m in self.all() {
+            gl_use_material(m);
+            draw_mesh(&Mesh { vertices: vec![Vertex::new2(Vec3::ZERO, Vec2::ZERO, WHITE); 3], indices: vec![0, 1, 2], texture: None });
+        }
+        gl_use_default_material();
+        set_default_camera();
+    }
 }
 
 const DEPTH_FS: &str = "#version 100\nvoid main() { gl_FragColor = vec4(1.0); }";
@@ -17172,7 +17185,9 @@ async fn main() {
         }
         let mut lights = light::level(set_rt);
         if lights > 0 && lit_looks.is_none() {
-            lit_looks = Some(Looks::load(&noise_tex, true));
+            let looks = Looks::load(&noise_tex, true);
+            looks.warm();
+            lit_looks = Some(looks);
             voxel::light_up(&mut blocks);
         }
         if lit_looks.as_ref().is_some_and(|l| l.all().count() < 7) {
