@@ -31,7 +31,7 @@ impl Look {
 
     /// The sun throws other shadows.
     fn lit_anew(&mut self, light: shade::Lit) {
-        self.light = light;
+        self.light = Arc::new(light);
         (self.axes, self.size) = (self.light.axes, self.light.size);
         if let Some(t) = &self.shade {
             t.update(&self.light.img);
@@ -68,7 +68,11 @@ impl Look {
 }
 
 fn with<R>(f: impl FnOnce(&mut Scene, &mut Look) -> R) -> Option<R> {
-    SCENE.with(|s| s.borrow_mut().as_mut().and_then(|(s, l)| Some(f(s, l.as_mut()?))))
+    SCENE.with(|s| s.borrow_mut().as_mut().and_then(|(s, l)| {
+        let l = l.as_mut()?;
+        l.garden.stop();
+        Some(f(Arc::get_mut(s)?, l))
+    }))
 }
 
 /// What is built and grows on the map that is drawn; none before it was.

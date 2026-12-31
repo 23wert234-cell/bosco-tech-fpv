@@ -501,7 +501,8 @@ struct Look {
     leaves: Texture2D,
     stones: Texture2D,
     /// the sun worked out beforehand, for grass and the old light
-    light: shade::Lit,
+    light: Arc<shade::Lit>,
+    garden: Garden,
     /// grass by squares, made as one comes by: leaves seen from further off,
     /// those close by, stones
     turf: std::collections::HashMap<(i32, i32), Option<Turf>>,
@@ -513,7 +514,7 @@ struct Look {
 type Turf = (StaticRanges, Option<StaticRanges>, i32, i32, Vec3, Vec3);
 
 thread_local! {
-    static SCENE: std::cell::RefCell<Option<(Scene, Option<Look>)>> = const { std::cell::RefCell::new(None) };
+    static SCENE: std::cell::RefCell<Option<(Arc<Scene>, Option<Look>)>> = const { std::cell::RefCell::new(None) };
     /// what was worked out for it already
     #[cfg(not(target_arch = "wasm32"))]
     static COMING: std::cell::RefCell<Coming> = const { std::cell::RefCell::new(Coming::Nothing) };
@@ -652,7 +653,7 @@ pub fn here() -> bool {
 /// Take in what a map made.
 pub fn enter(scene: Scene) {
     eprintln!("look: {} corners, {} triangles, {} things", scene.kit.v.len(), scene.kit.t.len(), scene.kit.things.len());
-    SCENE.with(|s| *s.borrow_mut() = Some((scene, None)));
+    SCENE.with(|s| *s.borrow_mut() = Some((Arc::new(scene), None)));
 }
 
 /// A frame with nothing but a progress bar, `done` 0..1.
@@ -1504,7 +1505,7 @@ impl Look {
             t.set_filter(FilterMode::Linear);
             (t, at)
         });
-        let mut look = Look { sets: [None, None], style: s.style, packs, parts, named, air, lamps, tex_of, shade: None, cast: [None, None], sun, want, axes, size, squares, stock, stand: woods.len(), woods, leaves, stones, light: c.light, turf: Default::default() };
+        let mut look = Look { sets: [None, None], style: s.style, packs, parts, named, air, lamps, tex_of, shade: None, cast: [None, None], sun, want, axes, size, squares, stock, stand: woods.len(), woods, leaves, stones, light: Arc::new(c.light), garden: Default::default(), turf: Default::default() };
         look.put(lit, mats, reads);
         look
     }
@@ -1564,7 +1565,7 @@ struct Job {
     want: Quality,
     /// there before the rest
     scans: std::sync::mpsc::Receiver<Arc<Pictures>>,
-    made: std::thread::JoinHandle<(Arc<places::Place>, Scene, Cooked)>,
+    made: std::thread::JoinHandle<(Arc<places::Place>, Arc<Scene>, Cooked)>,
 }
 #[cfg(not(target_arch = "wasm32"))]
 static JOB: std::sync::Mutex<Option<Job>> = std::sync::Mutex::new(None);
@@ -1720,6 +1721,142 @@ pub fn arrived(_world: &str) -> Option<Arc<places::Place>> {
         return Some(place);
     }
     None
+}
+
+/// Side of a square of grass.
+const S: f32 = 20.0;
+
+/// A square of grass before the graphics card has it.
+struct Bed {
+    v: Vec<SmallVertex>,
+    /// leaves, the ones only seen close by last, and how many are seen from afar
+    t: Vec<u16>,
+    n: i32,
+    rocks: Vec<u16>,
+    lo: Vec3,
+    hi: Vec3,
+}
+
+impl Bed {
+    fn new(s: &Scene, light: &shade::Lit, q: (i32, i32)) -> Option<Bed> {
+        Bed::lit(Bed::grown(s, q), light)
+    }
+
+    fn grown(s: &Scene, q: (i32, i32)) -> Kit {
+        let mut k = Kit::new();
+        k.sheet = s.kit.sheet;
+        if let Some(grow) = &s.grass {
+            grow(&mut k, &s.ground, vec2(q.0 as f32, q.1 as f32) * S, S);
+        }
+        k
+    }
+
+    fn lit(k: Kit, light: &shade::Lit) -> Option<Bed> {
+        if k.t.is_empty() || k.v.len() >= 65_536 {
+            return None;
+        }
+        let (lo, hi) = k.v.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, v| (b.0.min(v.position), b.1.max(v.position)));
+        let mut v = k.v;
+        for c in &mut v {
+            if c.normal.w == 0.0 {
+                c.normal.w = light.lit(c.position);
+            }
+        }
+        let v: Vec<SmallVertex> = v.iter().map(small).collect();
+        // (what is only seen close by comes last)
+        let of = |r: usize| k.t.iter().filter(move |t| r == if t.mat != Mat::Plants { 2 } else { (t.reach == 2) as usize }).flat_map(|t| t.i).map(|i| i as u16).collect::<Vec<u16>>();
+        let (mut t, more, rocks) = (of(0), of(1), of(2));
+        let n = t.len() as i32;
+        t.extend(&more);
+        Some(Bed { v, t, n, rocks, lo, hi })
+    }
+
+    fn upload(self, leaves: &Texture2D, stones: &Texture2D) -> Turf {
+        let rocks = (!self.rocks.is_empty()).then(|| StaticRanges::small(&self.v, &self.rocks, Some(stones.clone())));
+        (StaticRanges::small(&self.v, &self.t, Some(leaves.clone())), rocks, self.n, self.t.len() as i32, self.lo, self.hi)
+    }
+}
+
+/// Makes squares of grass on another thread while the game goes on: one takes
+/// longer than a frame may.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct Garden {
+    work: Option<Gardener>,
+    asked: Vec<(i32, i32)>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct Gardener {
+    ask: std::sync::mpsc::Sender<(i32, i32)>,
+    made: std::sync::mpsc::Receiver<((i32, i32), Option<Bed>)>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Garden {
+    /// Once a frame: a square that is ready. `soon` are those still to make,
+    /// the most urgent first.
+    fn next(&mut self, scene: &Arc<Scene>, light: &Arc<shade::Lit>, soon: &[(i32, i32)]) -> Option<((i32, i32), Option<Bed>)> {
+        let done = self.work.as_ref().and_then(|w| w.made.try_recv().ok());
+        if let Some((q, _)) = &done {
+            self.asked.retain(|a| a != q);
+        }
+        for q in soon {
+            if self.asked.len() >= 2 {
+                break;
+            }
+            if self.asked.contains(q) || done.as_ref().is_some_and(|d| d.0 == *q) {
+                continue;
+            }
+            let work = self.work.get_or_insert_with(|| {
+                let (scene, light) = (scene.clone(), light.clone());
+                let ((ask, asked), (give, made)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+                let thread = std::thread::spawn(move || {
+                    crate::cores::all();
+                    for q in asked {
+                        if give.send((q, Bed::new(&scene, &light, q))).is_err() {
+                            break;
+                        }
+                    }
+                });
+                Gardener { ask, made, thread }
+            });
+            if work.ask.send(*q).is_ok() {
+                self.asked.push(*q);
+            }
+        }
+        done
+    }
+
+    /// Nothing of the scene is in use any more, and what was begun is gone.
+    fn stop(&mut self) {
+        self.asked.clear();
+        if let Some(Gardener { ask, made, thread }) = self.work.take() {
+            drop((ask, made));
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The same without threads: in two frames.
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+struct Garden(Option<((i32, i32), Kit)>);
+
+#[cfg(target_arch = "wasm32")]
+impl Garden {
+    fn next(&mut self, scene: &Scene, light: &shade::Lit, soon: &[(i32, i32)]) -> Option<((i32, i32), Option<Bed>)> {
+        if let Some((q, k)) = self.0.take() {
+            return Some((q, Bed::lit(k, light)));
+        }
+        self.0 = soon.first().map(|q| (*q, Bed::grown(scene, *q)));
+        None
+    }
+
+    fn stop(&mut self) {
+        self.0 = None;
+    }
 }
 
 /// What to draw first, in one number: (what has holes, how far, buffer, place in it).
@@ -1907,49 +2044,35 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, lit: &crate::light::Lit, s
             }
             look.packs[p.pack].draw(&runs);
         }
-        // grass around the camera, one new square in a frame
-        if let Some(grow) = &scene.grass {
-            let light = &look.light;
-            const S: f32 = 20.0;
+        // grass around the camera
+        if scene.grass.is_some() {
             let far = if low { 26.0 * reach.min(1.0) } else { 52.0 * reach.min(1.35) };
+            let wide = far + S;
             let c = |v: f32| (v / S).floor() as i32;
-            let mut near: Vec<(f32, (i32, i32))> = (c(cam.x - far)..=c(cam.x + far)).flat_map(|x| (c(cam.z - far)..=c(cam.z + far)).map(move |z| (x, z))).filter_map(|(x, z)| {
+            let mut near: Vec<(f32, (i32, i32))> = (c(cam.x - wide)..=c(cam.x + wide)).flat_map(|x| (c(cam.z - wide)..=c(cam.z + wide)).map(move |z| (x, z))).filter_map(|(x, z)| {
                 let lo = vec2(x as f32, z as f32) * S;
                 let q = vec2(cam.x, cam.z);
                 let d = q.distance(q.clamp(lo, lo + S));
-                (d < far && cam.y - scene.ground.at(cam.x, cam.z) < far * 1.5).then_some((d, (x, z)))
+                (d < wide && cam.y - scene.ground.at(cam.x, cam.z) < far * 1.5).then_some((d, (x, z)))
             }).collect();
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut new = if look.turf.is_empty() { 12 } else { 1 };
-            for (_, q) in &near {
-                if new > 0 && !look.turf.contains_key(q) {
-                    new -= 1;
-                    let mut k = Kit::new();
-                    k.sheet = scene.kit.sheet;
-                    grow(&mut k, &scene.ground, vec2(q.0 as f32, q.1 as f32) * S, S);
-                    let made = (!k.t.is_empty() && k.v.len() < 65_536).then(|| {
-                        let (lo, hi) = k.v.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, v| (b.0.min(v.position), b.1.max(v.position)));
-                        let mut v = k.v;
-                        for c in &mut v {
-                            if c.normal.w == 0.0 {
-                                c.normal.w = light.lit(c.position);
-                            }
-                        }
-                        let v: Vec<SmallVertex> = v.iter().map(small).collect();
-                        // (what is only seen close by comes last)
-                        let of = |r: usize| k.t.iter().filter(move |t| r == if t.mat != Mat::Plants { 2 } else { (t.reach == 2) as usize }).flat_map(|t| t.i).map(|i| i as u16).collect::<Vec<u16>>();
-                        let (mut t, more, rocks) = (of(0), of(1), of(2));
-                        let n = t.len() as i32;
-                        t.extend(&more);
-                        let stones = (!rocks.is_empty()).then(|| StaticRanges::small(&v, &rocks, Some(look.stones.clone())));
-                        (StaticRanges::small(&v, &t, Some(look.leaves.clone())), stones, n, t.len() as i32, lo, hi)
-                    });
-                    look.turf.insert(*q, made);
+            // made before they come close enough to be seen
+            let soon = near.iter().map(|n| n.1).filter(|q| !look.turf.contains_key(q));
+            if look.turf.is_empty() {
+                for q in soon.take(12).collect::<Vec<_>>() {
+                    let bed = Bed::new(scene, &look.light, q);
+                    look.turf.insert(q, bed.map(|b| b.upload(&look.leaves, &look.stones)));
+                }
+            } else {
+                let soon: Vec<(i32, i32)> = soon.collect();
+                if let Some((q, bed)) = look.garden.next(scene, &look.light, &soon) {
+                    look.turf.insert(q, bed.map(|b| b.upload(&look.leaves, &look.stones)));
                 }
             }
             if look.turf.len() > 220 {
                 look.turf.retain(|q, _| near.iter().any(|n| n.1 == *q));
             }
+            near.retain(|n| n.0 < far);
             for mat in [Mat::Rock, Mat::Plants] {
                 let Some(m) = mats[mat as usize].as_ref() else { continue };
                 gl_use_material(m);
