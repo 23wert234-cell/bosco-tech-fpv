@@ -256,14 +256,14 @@ void main() {
     vec4 n = mix(texture2D(Nrm, uv * SCALE + s1), texture2D(Nrm, uv * SCALE + s2), over);
 #elif defined(CRAGGY)
     // rock of any shape: seen along the three axes
-    vec3 face = abs(N) * abs(N);
-    face *= face;
-    face /= face.x + face.y + face.z;
+    vec3 axis = abs(N) * abs(N);
+    axis *= axis;
+    axis /= axis.x + axis.y + axis.z;
     vec2 sx = vec2(wpos.z + wpos.y * 0.18, wpos.z * 0.18 - wpos.y) * SCALE;
     vec2 sy = wpos.xz * SCALE;
     vec2 sz = vec2(wpos.x + wpos.y * 0.18, wpos.x * 0.18 - wpos.y) * SCALE;
-    vec4 n = texture2D(Nrm, sx) * face.x + texture2D(Nrm, sy) * face.y + texture2D(Nrm, sz) * face.z;
-    vec3 t = texture2D(Texture, sx).rgb * face.x + texture2D(Texture, sy).rgb * face.y + texture2D(Texture, sz).rgb * face.z;
+    vec4 n = texture2D(Nrm, sx) * axis.x + texture2D(Nrm, sy) * axis.y + texture2D(Nrm, sz) * axis.z;
+    vec3 t = texture2D(Texture, sx).rgb * axis.x + texture2D(Texture, sy).rgb * axis.y + texture2D(Texture, sz).rgb * axis.z;
     // (the scan is of red rock)
     t = mix(vec3(dot(t, vec3(0.35, 0.45, 0.20))), t, 0.22);
 #else
