@@ -107,11 +107,15 @@ pub struct StaticMesh {
     texture: Option<Texture2D>,
     vertices: usize,
     parts: Vec<MeshPart>,
+    /// the box around every `BLOCK` parts
+    blocks: Vec<(Vec3, Vec3)>,
 }
 
 impl StaticMesh {
     /// Indices per cullable part: 64 triangles.
     const PART: usize = 192;
+    /// Parts that `draw_near_first` keeps together.
+    const BLOCK: usize = 8;
 
     pub fn new(mesh: &Mesh) -> StaticMesh {
         let ctx = crate::get_quad_context();
@@ -126,7 +130,7 @@ impl StaticMesh {
             miniquad::BufferSource::slice(&mesh.indices[..]),
         );
         let mut start = 0;
-        let parts = mesh
+        let parts: Vec<MeshPart> = mesh
             .indices
             .chunks(Self::PART)
             .map(|ix| {
@@ -142,7 +146,12 @@ impl StaticMesh {
                 part
             })
             .collect();
+        let blocks = parts
+            .chunks(Self::BLOCK)
+            .map(|b| b.iter().fold((Vec3::MAX, Vec3::MIN), |a, p| (a.0.min(p.min), a.1.max(p.max))))
+            .collect();
         StaticMesh {
+            blocks,
             vertex_buffer,
             index_buffer,
             texture: mesh.texture.clone(),
@@ -174,35 +183,47 @@ impl StaticMesh {
     pub fn draw_near_first(&self, eye: Vec3, sees: impl Fn(Vec3, Vec3) -> bool) {
         let mut blocks: Vec<(f32, &[MeshPart])> = self
             .parts
-            .chunks(8)
+            .chunks(Self::BLOCK)
+            .zip(&self.blocks)
+            .filter(|(_, (lo, hi))| sees(*lo, *hi))
+            .map(|(b, _)| b)
             .map(|b| (b.iter().map(|p| eye.distance_squared(eye.clamp(p.min, p.max))).fold(f32::MAX, f32::min), b))
             .collect();
         blocks.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut ranges = Vec::new();
         for (_, b) in blocks {
-            self.draw_parts(b.iter().filter(|p| sees(p.min, p.max)));
+            Self::join(b.iter().filter(|p| sees(p.min, p.max)), &mut ranges);
         }
+        self.draw_ranges(&ranges);
     }
 
     fn draw_parts<'a>(&self, parts: impl Iterator<Item = &'a MeshPart>) {
+        let mut ranges = Vec::new();
+        Self::join(parts, &mut ranges);
+        self.draw_ranges(&ranges);
+    }
+
+    /// Adds the indices of `parts` to `ranges`, in as few pieces as make sense.
+    fn join<'a>(parts: impl Iterator<Item = &'a MeshPart>, ranges: &mut Vec<(i32, i32)>) {
         // hidden gaps up to this many indices are drawn anyway: cheaper
         // than one more draw call
         const GAP: i32 = 1536;
-        let mut ranges: Vec<(i32, i32)> = Vec::new();
-        let mut drawn = 0;
+        let from = ranges.len();
         for p in parts {
-            match ranges.last_mut() {
+            match ranges[from..].last_mut() {
                 Some((start, count)) if p.start - (*start + *count) <= GAP => {
                     *count = p.start + p.count - *start;
                 }
                 _ => ranges.push((p.start, p.count)),
             }
         }
-        for r in &ranges {
-            drawn += r.1 as u64;
-        }
+    }
+
+    fn draw_ranges(&self, ranges: &[(i32, i32)]) {
         if ranges.is_empty() {
             return;
         }
+        let drawn: u64 = ranges.iter().map(|r| r.1 as u64).sum();
         DRAW_CALLS.fetch_add(ranges.len() as u64, std::sync::atomic::Ordering::Relaxed);
         DRAW_IDX.fetch_add(drawn, std::sync::atomic::Ordering::Relaxed);
 
@@ -211,7 +232,7 @@ impl StaticMesh {
         context.gl.draw_mode(DrawMode::Triangles);
         context
             .gl
-            .retained_geometry(self.vertex_buffer, self.index_buffer, ranges.into_iter());
+            .retained_geometry(self.vertex_buffer, self.index_buffer, ranges.iter().copied());
     }
 }
 
@@ -774,73 +795,34 @@ pub fn draw_sphere_ex(
     context.gl.texture(texture);
     context.gl.draw_mode(params.draw_mode);
 
+    // every corner belongs to six triangles: each angle is worked out once
+    use std::f32::consts::PI;
+    let pi34 = PI / 2. * 3.;
+    let pi2 = PI * 2.;
+    let (rings_f, slices_f) = (rings as f32, slices as f32);
+    let up: Vec<(f32, f32)> = (0..rings + 2)
+        .map(|i| pi34 + (PI / (rings_f + 1.)) * i as f32)
+        .map(|a| (a.cos(), a.sin()))
+        .collect();
+    let round: Vec<(f32, f32)> = (0..slices + 1)
+        .map(|j| j as f32 * pi2 / slices_f)
+        .map(|a| (a.sin(), a.cos()))
+        .collect();
+    let corner = |i: usize, j: usize| {
+        let ((c, y), (x, z)) = (up[i], round[j]);
+        Vertex::new2(
+            vec3(c * x, y, c * z) * scale + center,
+            vec2(i as f32 / rings_f, j as f32 / slices_f),
+            color,
+        )
+    };
     for i in 0..rings + 1 {
-        for j in 0..slices {
-            use std::f32::consts::PI;
-
-            let pi34 = PI / 2. * 3.;
-            let pi2 = PI * 2.;
-            let i = i as f32;
-            let j = j as f32;
-            let rings: f32 = rings as _;
-            let slices: f32 = slices as _;
-
-            let v1 = vec3(
-                (pi34 + (PI / (rings + 1.)) * i).cos() * (j * pi2 / slices).sin(),
-                (pi34 + (PI / (rings + 1.)) * i).sin(),
-                (pi34 + (PI / (rings + 1.)) * i).cos() * (j * pi2 / slices).cos(),
-            );
-            let uv1 = vec2(i / rings, j / slices);
-            let v2 = vec3(
-                (pi34 + (PI / (rings + 1.)) * (i + 1.)).cos() * ((j + 1.) * pi2 / slices).sin(),
-                (pi34 + (PI / (rings + 1.)) * (i + 1.)).sin(),
-                (pi34 + (PI / (rings + 1.)) * (i + 1.)).cos() * ((j + 1.) * pi2 / slices).cos(),
-            );
-            let uv2 = vec2((i + 1.) / rings, (j + 1.) / slices);
-            let v3 = vec3(
-                (pi34 + (PI / (rings + 1.)) * (i + 1.)).cos() * (j * pi2 / slices).sin(),
-                (pi34 + (PI / (rings + 1.)) * (i + 1.)).sin(),
-                (pi34 + (PI / (rings + 1.)) * (i + 1.)).cos() * (j * pi2 / slices).cos(),
-            );
-            let uv3 = vec2((i + 1.) / rings, j / slices);
-
-            context.gl.geometry(
-                &[
-                    Vertex::new2(v1 * scale + center, uv1, color),
-                    Vertex::new2(v2 * scale + center, uv2, color),
-                    Vertex::new2(v3 * scale + center, uv3, color),
-                ],
-                &[0, 1, 2],
-            );
-
-            let v1 = vec3(
-                (pi34 + (PI / (rings + 1.)) * i).cos() * (j * pi2 / slices).sin(),
-                (pi34 + (PI / (rings + 1.)) * i).sin(),
-                (pi34 + (PI / (rings + 1.)) * i).cos() * (j * pi2 / slices).cos(),
-            );
-            let uv1 = vec2(i / rings, j / slices);
-            let v2 = vec3(
-                (pi34 + (PI / (rings + 1.)) * (i)).cos() * ((j + 1.) * pi2 / slices).sin(),
-                (pi34 + (PI / (rings + 1.)) * (i)).sin(),
-                (pi34 + (PI / (rings + 1.)) * (i)).cos() * ((j + 1.) * pi2 / slices).cos(),
-            );
-            let uv2 = vec2(i / rings, (j + 1.) / slices);
-            let v3 = vec3(
-                (pi34 + (PI / (rings + 1.)) * (i + 1.)).cos() * ((j + 1.) * pi2 / slices).sin(),
-                (pi34 + (PI / (rings + 1.)) * (i + 1.)).sin(),
-                (pi34 + (PI / (rings + 1.)) * (i + 1.)).cos() * ((j + 1.) * pi2 / slices).cos(),
-            );
-            let uv3 = vec2((i + 1.) / rings, (j + 1.) / slices);
-
-            context.gl.geometry(
-                &[
-                    Vertex::new2(v1 * scale + center, uv1, color),
-                    Vertex::new2(v2 * scale + center, uv2, color),
-                    Vertex::new2(v3 * scale + center, uv3, color),
-                ],
-                &[0, 1, 2],
-            );
-        }
+        context.gl.fill(slices * 6, slices * 6, |vertices, indices, base| {
+            for j in 0..slices {
+                vertices.extend([(i, j), (i + 1, j + 1), (i + 1, j), (i, j), (i, j + 1), (i + 1, j + 1)].map(|(i, j)| corner(i, j)));
+            }
+            indices.extend(base..base + slices as u32 * 6);
+        });
     }
 }
 

@@ -92,7 +92,7 @@ mod tests {
             }
         }
         found.sort();
-        let known = [("boom.rs", 1), ("downwash.rs", 1), ("gallery.rs", 1), ("light.rs", 2), ("look.rs", 2), ("main.rs", 6), ("nature.rs", 2), ("places.rs", 1), ("voxel.rs", 1)];
+        let known = [("boom.rs", 1), ("downwash.rs", 1), ("gallery.rs", 1), ("light.rs", 2), ("look.rs", 2), ("main.rs", 6), ("nature.rs", 2), ("places.rs", 2), ("voxel.rs", 1)];
         assert_eq!(found, known.map(|(f, n)| (f.to_string(), n)), "a new shader: make it in shaders::check, then count it here");
     }
 }

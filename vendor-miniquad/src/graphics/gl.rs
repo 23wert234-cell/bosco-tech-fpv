@@ -30,6 +30,8 @@ struct Buffer {
     // used only as a type argument for glDrawElements and can be
     // 1, 2 or 4
     index_type: Option<u32>,
+    /// never filled again
+    fixed: bool,
 }
 
 #[derive(Debug)]
@@ -43,6 +45,8 @@ struct ShaderInternal {
     program: GLuint,
     images: Vec<ShaderImage>,
     uniforms: Vec<ShaderUniform>,
+    /// the bytes of all uniforms as the program has them
+    held: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -469,6 +473,8 @@ impl Texture {
 
 pub(crate) struct PipelineInternal {
     layout: Vec<Option<VertexAttributeInternal>>,
+    /// which of `GlContext::layouts` that is
+    layout_id: u32,
     shader: ShaderId,
     params: PipelineParams,
 }
@@ -534,6 +540,27 @@ pub struct GlContext {
     pub(crate) screen_size: Option<(f32, f32)>,
     pub(crate) cache: GlCache,
     pub(crate) info: ContextInfo,
+    /// the driver can draw many ranges at once; what it is told then
+    multi: bool,
+    /// Vertex arrays of buffers that never change: (vertices, indices, layout).
+    /// One call then instead of up to twenty.
+    arrays: std::collections::HashMap<(GLuint, GLuint, u32), GLuint>,
+    layouts: Vec<Vec<Option<VertexAttributeInternal>>>,
+    many: std::cell::RefCell<(Vec<i32>, Vec<*const std::ffi::c_void>)>,
+}
+
+/// Where a vertex attribute is in the vertex buffer that is bound.
+unsafe fn point_to(k: GLuint, a: &VertexAttributeInternal, instancing: bool) {
+    match a.type_ {
+        GL_INT | GL_UNSIGNED_INT | GL_SHORT | GL_UNSIGNED_SHORT | GL_UNSIGNED_BYTE | GL_BYTE if !a.gl_pass_as_float => {
+            glVertexAttribIPointer(k, a.size, a.type_, a.stride, a.offset as *mut _)
+        }
+        _ => glVertexAttribPointer(k, a.size, a.type_, GL_FALSE as u8, a.stride, a.offset as *mut _),
+    }
+    if instancing {
+        glVertexAttribDivisor(k, a.divisor as u32);
+    }
+    glEnableVertexAttribArray(k);
 }
 
 impl Default for GlContext {
@@ -555,7 +582,15 @@ impl GlContext {
             glGenVertexArrays(1, &mut vao as *mut _);
             glBindVertexArray(vao);
             let info = gl_info();
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            let multi = has_multi_draw() && !info.gl_version_string.contains("OpenGL ES");
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+            let multi = false;
             GlContext {
+                multi,
+                arrays: Default::default(),
+                layouts: Vec::new(),
+                many: Default::default(),
                 default_framebuffer,
                 screen_size: None,
                 shaders: ResourceManager::default(),
@@ -565,6 +600,8 @@ impl GlContext {
                 textures: Textures(vec![]),
                 info,
                 cache: GlCache {
+                    main_array: vao,
+                    array: vao,
                     stored_index_buffer: 0,
                     stored_index_type: None,
                     stored_vertex_buffer: 0,
@@ -661,6 +698,7 @@ fn load_shader_internal(
             program,
             images,
             uniforms,
+            held: Vec::new(),
         })
     }
 }
@@ -714,6 +752,20 @@ pub fn load_shader(shader_type: GLenum, source: &str) -> Result<GLuint, ShaderEr
 }
 
 impl GlContext {
+    fn compare(&self) {
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        if CACHE_CHECK.load(std::sync::atomic::Ordering::Relaxed) {
+            let shader = &self.shaders[self.pipelines[self.cache.cur_pipeline.unwrap().0].shader.0];
+            let images: Vec<bool> = shader.images.iter().map(|i| i.gl_loc.is_some()).collect();
+            let indices = if self.cache.array == self.cache.main_array {
+                Some(self.cache.index_buffer)
+            } else {
+                self.arrays.iter().find(|a| *a.1 == self.cache.array).map(|a| a.0.1)
+            };
+            self.cache.compare(shader.program, &images, indices);
+        }
+    }
+
     fn set_blend(&mut self, color_blend: Option<BlendState>, alpha_blend: Option<BlendState>) {
         if color_blend.is_none() && alpha_blend.is_some() {
             panic!("AlphaBlend without ColorBlend");
@@ -1046,7 +1098,10 @@ impl RenderingBackend for GlContext {
         t.read_pixels(source);
     }
     fn run_gl(&mut self, f: GlCall) {
-        f(self)
+        // (what it does to vertex arrays is done to one nothing is kept of)
+        self.cache.main_array();
+        f(self);
+        self.cache.put_back();
     }
     fn texture_gl_name(&self, texture: TextureId) -> u32 {
         self.textures.gl_name(texture)
@@ -1329,8 +1384,13 @@ impl RenderingBackend for GlContext {
             }
         }
 
+        let layout_id = self.layouts.iter().position(|l| *l == vertex_layout).unwrap_or_else(|| {
+            self.layouts.push(vertex_layout.clone());
+            self.layouts.len() - 1
+        }) as u32;
         let pipeline = PipelineInternal {
             layout: vertex_layout,
+            layout_id,
             shader,
             params,
         };
@@ -1425,6 +1485,7 @@ impl RenderingBackend for GlContext {
             buffer_type: type_,
             size,
             index_type,
+            fixed: matches!(usage, BufferUsage::Immutable),
         };
 
         BufferId(self.buffers.add(buffer))
@@ -1488,7 +1549,16 @@ impl RenderingBackend for GlContext {
     /// There is no protection against using deleted textures later. However its not an UB in OpenGl and thats why
     /// this function is not marked as unsafe
     fn delete_buffer(&mut self, buffer: BufferId) {
-        unsafe { glDeleteBuffers(1, &self.buffers[buffer.0].gl_buf as *const _) }
+        let gone = self.buffers[buffer.0].gl_buf;
+        self.cache.main_array();
+        self.arrays.retain(|k, array| {
+            let stays = k.0 != gone && k.1 != gone;
+            if !stays {
+                unsafe { glDeleteVertexArrays(1, array) };
+            }
+            stays
+        });
+        unsafe { glDeleteBuffers(1, &gone) }
         self.cache.clear_buffer_bindings();
         self.cache.clear_vertex_attributes();
         self.buffers.remove(buffer.0);
@@ -1523,32 +1593,49 @@ impl RenderingBackend for GlContext {
             let bindings_image = textures
                 .get(n)
                 .unwrap_or_else(|| panic!("Image count in bindings and shader did not match!"));
-            if let Some(gl_loc) = shader_image.gl_loc {
+            if shader_image.gl_loc.is_some() {
                 let texture = self.textures.get(*bindings_image);
                 let raw = match texture.raw {
                     TextureOrRenderbuffer::Texture(id) => id,
                     TextureOrRenderbuffer::Renderbuffer(id) => id,
                 };
-                // in a browser every call costs, also one that changes nothing
-                #[cfg(target_arch = "wasm32")]
+                // every call costs, also one that changes nothing (which slot
+                // belongs to which picture was said when the shader was made)
                 if self.cache.textures[n].texture != raw {
                     self.cache.bind_texture(n, texture.params.kind.into(), raw);
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                unsafe {
-                    self.cache.bind_texture(n, texture.params.kind.into(), raw);
-                    glUniform1i(gl_loc, n as i32);
                 }
             }
         }
 
-        self.cache.bind_buffer(
-            GL_ELEMENT_ARRAY_BUFFER,
-            self.buffers[index_buffer.0].gl_buf,
-            self.buffers[index_buffer.0].index_type,
-        );
-
         let pip = &self.pipelines[self.cache.cur_pipeline.unwrap().0];
+        let indices = self.buffers[index_buffer.0];
+        if let (true, true, [vb]) = (self.multi, indices.fixed, vertex_buffers) {
+            let vertices = self.buffers[vb.0];
+            if vertices.fixed {
+                let key = (vertices.gl_buf, indices.gl_buf, pip.layout_id);
+                if let Some(&array) = self.arrays.get(&key) {
+                    self.cache.bind_array(array);
+                } else {
+                    let mut array = 0;
+                    unsafe { glGenVertexArrays(1, &mut array) };
+                    self.cache.bind_array(array);
+                    self.cache.bind_buffer(GL_ARRAY_BUFFER, vertices.gl_buf, None);
+                    unsafe { glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices.gl_buf) };
+                    for (k, a) in pip.layout.iter().enumerate() {
+                        if let Some(a) = a {
+                            assert!(a.buffer_index == 0, "Attribute index outside of vertex_buffers length");
+                            unsafe { point_to(k as GLuint, a, self.info.features.instancing) };
+                        }
+                    }
+                    self.arrays.insert(key, array);
+                }
+                self.cache.index_type = indices.index_type;
+                return;
+            }
+        }
+        self.cache.main_array();
+        self.cache
+            .bind_buffer(GL_ELEMENT_ARRAY_BUFFER, indices.gl_buf, indices.index_type);
 
         for attr_index in 0..MAX_VERTEX_ATTRIBUTES {
             let cached_attr = &mut self.cache.attributes[attr_index];
@@ -1569,34 +1656,7 @@ impl RenderingBackend for GlContext {
                     self.cache
                         .bind_buffer(GL_ARRAY_BUFFER, vb.gl_buf, vb.index_type);
 
-                    unsafe {
-                        match attribute.type_ {
-                            GL_INT | GL_UNSIGNED_INT | GL_SHORT | GL_UNSIGNED_SHORT
-                            | GL_UNSIGNED_BYTE | GL_BYTE
-                                if !attribute.gl_pass_as_float =>
-                            {
-                                glVertexAttribIPointer(
-                                    attr_index as GLuint,
-                                    attribute.size,
-                                    attribute.type_,
-                                    attribute.stride,
-                                    attribute.offset as *mut _,
-                                )
-                            }
-                            _ => glVertexAttribPointer(
-                                attr_index as GLuint,
-                                attribute.size,
-                                attribute.type_,
-                                GL_FALSE as u8,
-                                attribute.stride,
-                                attribute.offset as *mut _,
-                            ),
-                        }
-                        if self.info.features.instancing {
-                            glVertexAttribDivisor(attr_index as GLuint, attribute.divisor as u32);
-                        }
-                        glEnableVertexAttribArray(attr_index as GLuint);
-                    };
+                    unsafe { point_to(attr_index as GLuint, &attribute, self.info.features.instancing) };
 
                     let cached_attr = &mut self.cache.attributes[attr_index];
                     *cached_attr = Some(CachedAttribute {
@@ -1615,7 +1675,13 @@ impl RenderingBackend for GlContext {
 
     fn apply_uniforms_from_bytes(&mut self, uniform_ptr: *const u8, size: usize) {
         let pip = &self.pipelines[self.cache.cur_pipeline.unwrap().0];
-        let shader = &self.shaders[pip.shader.0];
+        let shader = &mut self.shaders[pip.shader.0];
+        let new = unsafe { std::slice::from_raw_parts(uniform_ptr, size) };
+        // a program keeps its uniforms: only what is different goes there
+        let first = shader.held.len() != size;
+        if first {
+            shader.held = new.to_vec();
+        }
 
         let mut offset = 0;
 
@@ -1626,6 +1692,16 @@ impl RenderingBackend for GlContext {
                 offset as i32 <= size as i32 - uniform.uniform_type.size() as i32 / 4,
                 "Uniforms struct does not match shader uniforms layout"
             );
+
+            let bytes = uniform.uniform_type.size() * uniform.array_count as usize;
+            let here = offset * 4..offset * 4 + bytes;
+            if !first {
+                if shader.held[here.clone()] == new[here.clone()] {
+                    offset += bytes / 4;
+                    continue;
+                }
+                shader.held[here.clone()].copy_from_slice(&new[here]);
+            }
 
             unsafe {
                 let data = (uniform_ptr as *const f32).add(offset);
@@ -1755,6 +1831,8 @@ impl RenderingBackend for GlContext {
     }
 
     fn end_render_pass(&mut self) {
+        // others call the driver themselves between two passes
+        self.cache.main_array();
         unsafe {
             if let Some(pass) = self.cache.cur_pass.take() {
                 let pass = &self.passes[pass.0];
@@ -1809,6 +1887,7 @@ impl RenderingBackend for GlContext {
             return;
         }
 
+        self.compare();
         let pip = &self.pipelines[self.cache.cur_pipeline.unwrap().0];
         let primitive_type = pip.params.primitive_type.into();
         let index_type = self.cache.index_type.expect("Unset index buffer type");
@@ -1826,6 +1905,40 @@ impl RenderingBackend for GlContext {
                 (index_type as i32 * base_element) as *mut _,
                 num_instances,
             );
+        }
+    }
+
+    fn draw_ranges(&self, ranges: &[(i32, i32)]) {
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        if self.multi && ranges.len() > 1 {
+            self.compare();
+            let pip = &self.pipelines[self.cache.cur_pipeline.unwrap().0];
+            let index_type = self.cache.index_type.expect("Unset index buffer type");
+            let (counts, firsts) = &mut *self.many.borrow_mut();
+            counts.clear();
+            firsts.clear();
+            for &(first, count) in ranges {
+                counts.push(count);
+                firsts.push((index_type as usize * first as usize) as *const _);
+            }
+            unsafe {
+                glMultiDrawElements(
+                    pip.params.primitive_type.into(),
+                    counts.as_ptr(),
+                    match index_type {
+                        1 => GL_UNSIGNED_BYTE,
+                        2 => GL_UNSIGNED_SHORT,
+                        4 => GL_UNSIGNED_INT,
+                        _ => panic!("Unsupported index buffer type!"),
+                    },
+                    firsts.as_ptr() as *const _,
+                    counts.len() as i32,
+                );
+            }
+            return;
+        }
+        for &(first, count) in ranges {
+            self.draw(first, count, 1);
         }
     }
 }

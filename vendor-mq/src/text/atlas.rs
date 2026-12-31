@@ -59,6 +59,9 @@ pub struct Atlas {
     filter: miniquad::FilterMode,
 
     unique_id: u64,
+
+    /// so many times all sprites have moved
+    grown: u64,
 }
 
 impl Drop for Atlas {
@@ -93,6 +96,7 @@ impl Atlas {
             sprites: GlyphMap::default(),
             filter,
             unique_id: Self::UNIQUENESS_OFFSET,
+            grown: 0,
         }
     }
 
@@ -100,6 +104,10 @@ impl Atlas {
         self.unique_id += 1;
 
         SpriteKey::Id(self.unique_id)
+    }
+
+    pub const fn grown(&self) -> u64 {
+        self.grown
     }
 
     pub fn set_filter(&mut self, filter_mode: miniquad::FilterMode) {
@@ -176,6 +184,7 @@ impl Atlas {
 
         // texture bounds exceeded
         if y + sprite.height > self.image.height || x + sprite.width > self.image.width {
+            self.grown += 1;
             // reset glyph cache state
             let sprites = self.sprites.drain().collect::<Vec<_>>();
             self.cursor_x = 0;

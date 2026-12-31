@@ -38,6 +38,8 @@ enum Cmd {
     EndPass,
     Commit,
     Draw(i32, i32, i32),
+    /// ranges into `Batch::ranges`
+    DrawRanges(u32, u32),
     Call(GlCall),
 }
 
@@ -49,6 +51,7 @@ struct Batch {
     data: Vec<u64>,
     buffers: Vec<BufferId>,
     textures: Vec<TextureId>,
+    ranges: Vec<(i32, i32)>,
 }
 
 impl Batch {
@@ -96,12 +99,14 @@ impl Batch {
                 Cmd::EndPass => ctx.end_render_pass(),
                 Cmd::Commit => ctx.commit_frame(),
                 Cmd::Draw(base, elements, instances) => ctx.draw(base, elements, instances),
+                Cmd::DrawRanges(a, b) => ctx.draw_ranges(&self.ranges[a as usize..b as usize]),
                 Cmd::Call(f) => f(ctx),
             }
         }
         self.data.clear();
         self.buffers.clear();
         self.textures.clear();
+        self.ranges.clear();
     }
 }
 
@@ -276,7 +281,7 @@ impl RenderingBackend for ThreadedContext {
         self.info.clone()
     }
     fn run_gl(&mut self, f: GlCall) {
-        self.push(Cmd::Call(f));
+        self.push(Cmd::Call(Box::new(move |ctx| ctx.run_gl(f))));
     }
     fn finish_gl(&mut self) {
         self.sync(&mut |_| {});
@@ -485,5 +490,14 @@ impl RenderingBackend for ThreadedContext {
     }
     fn draw(&self, base_element: i32, num_elements: i32, num_instances: i32) {
         self.push(Cmd::Draw(base_element, num_elements, num_instances));
+    }
+    fn draw_ranges(&self, ranges: &[(i32, i32)]) {
+        let cmd = {
+            let all = &mut self.batch.borrow_mut().ranges;
+            let from = all.len() as u32;
+            all.extend_from_slice(ranges);
+            Cmd::DrawRanges(from, all.len() as u32)
+        };
+        self.push(cmd);
     }
 }

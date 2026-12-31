@@ -1182,18 +1182,43 @@ fn grow_boulder(g: &mut Geo, o: &Obstacle, pal: &Palette) {
 
 type Span = (i32, i32);
 
-/// Many plants in one vertex buffer. Any of them go into a single draw call:
-/// their indices are gathered every frame.
+/// Many plants in one vertex buffer. Any of them go into a single draw call.
+///
+/// Where the driver takes many ranges in one call it gets those, the indices
+/// are on the card already; elsewhere they are gathered every frame.
 struct Plants {
+    #[cfg(not(target_arch = "wasm32"))]
+    all: StaticRanges,
+    #[cfg(target_arch = "wasm32")]
     verts: StaticVertices,
+    #[cfg(target_arch = "wasm32")]
     index: Vec<u32>,
 }
 
 impl Plants {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn new(g: Geo, tex: &Texture2D) -> Self {
+        Plants { all: StaticRanges::new(&g.v, &g.i, Some(tex.clone())) }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn draw(&self, spans: impl Iterator<Item = Span>) {
+        let mut picked: Vec<Span> = Vec::new();
+        for (a, n) in spans.filter(|s| s.1 > 0) {
+            match picked.last_mut() {
+                Some(l) if l.0 + l.1 == a => l.1 += n,
+                _ => picked.push((a, n)),
+            }
+        }
+        self.all.draw(&picked);
+    }
+
+    #[cfg(target_arch = "wasm32")]
     fn new(g: Geo, tex: &Texture2D) -> Self {
         Plants { verts: StaticVertices::new(&g.v, Some(tex.clone())), index: g.i }
     }
 
+    #[cfg(target_arch = "wasm32")]
     fn draw(&self, spans: impl Iterator<Item = Span>) {
         // (up to a million a frame: copied in one piece per plant)
         let mut picked: Vec<u32> = Vec::new();
