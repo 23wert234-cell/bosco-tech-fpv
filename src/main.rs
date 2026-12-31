@@ -10490,7 +10490,8 @@ fn build_sky(cam: Vec3, pal: &Palette) -> Mesh {
             let b = a + 1;
             let c2 = a + (SEG + 1) as u16;
             let d = c2 + 1;
-            is.extend_from_slice(&[a, c2, b, b, c2, d, a, b, c2, b, d, c2]);
+            // (once: no side of it is left out, a second one would be painted over the first)
+            is.extend_from_slice(&[a, c2, b, b, c2, d]);
         }
     }
     Mesh { vertices: vs, indices: is, texture: None }
