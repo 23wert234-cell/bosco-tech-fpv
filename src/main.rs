@@ -3469,8 +3469,6 @@ struct VtxParams {
     chroma: f32,
     wash: f32,
     flick: f32,
-    // white/black speckle density
-    speck: f32,
     sat: f32,
     lens: f32,
     blur: f32,
@@ -3479,11 +3477,11 @@ struct VtxParams {
 
 fn vtx_params(p: usize) -> VtxParams {
     match p {
-        0 => VtxParams { grain: 0.04, stat: 0.03, interf: 0.08, breakup: 0.00, chroma: 0.0009, wash: 0.05, flick: 0.015, speck: 0.0005, sat: 1.02, lens: 0.10, blur: 0.08, on: [1.0, 1.0, 1.0, 1.0] },
-        1 => VtxParams { grain: 0.075, stat: 0.07, interf: 0.24, breakup: 0.04, chroma: 0.0018, wash: 0.09, flick: 0.035, speck: 0.0014, sat: 0.94, lens: 0.15, blur: 0.15, on: [1.0, 1.0, 1.0, 1.0] },
-        2 => VtxParams { grain: 0.13, stat: 0.15, interf: 0.45, breakup: 0.12, chroma: 0.0026, wash: 0.14, flick: 0.065, speck: 0.0032, sat: 0.88, lens: 0.19, blur: 0.22, on: [1.0, 1.0, 1.0, 1.0] },
-        3 => VtxParams { grain: 0.20, stat: 0.26, interf: 0.72, breakup: 0.28, chroma: 0.0036, wash: 0.20, flick: 0.11, speck: 0.0060, sat: 0.80, lens: 0.24, blur: 0.30, on: [1.0, 1.0, 1.0, 1.0] },
-        _ => VtxParams { grain: 0.28, stat: 0.40, interf: 0.95, breakup: 0.52, chroma: 0.0052, wash: 0.28, flick: 0.16, speck: 0.0100, sat: 0.68, lens: 0.28, blur: 0.44, on: [1.0, 1.0, 1.0, 1.0] },
+        0 => VtxParams { grain: 0.04, stat: 0.03, interf: 0.08, breakup: 0.00, chroma: 0.0009, wash: 0.05, flick: 0.015, sat: 1.02, lens: 0.10, blur: 0.08, on: [1.0, 1.0, 1.0, 1.0] },
+        1 => VtxParams { grain: 0.075, stat: 0.07, interf: 0.24, breakup: 0.04, chroma: 0.0018, wash: 0.09, flick: 0.035, sat: 0.94, lens: 0.15, blur: 0.15, on: [1.0, 1.0, 1.0, 1.0] },
+        2 => VtxParams { grain: 0.13, stat: 0.15, interf: 0.45, breakup: 0.12, chroma: 0.0026, wash: 0.14, flick: 0.065, sat: 0.88, lens: 0.19, blur: 0.22, on: [1.0, 1.0, 1.0, 1.0] },
+        3 => VtxParams { grain: 0.20, stat: 0.26, interf: 0.72, breakup: 0.28, chroma: 0.0036, wash: 0.20, flick: 0.11, sat: 0.80, lens: 0.24, blur: 0.30, on: [1.0, 1.0, 1.0, 1.0] },
+        _ => VtxParams { grain: 0.28, stat: 0.40, interf: 0.95, breakup: 0.52, chroma: 0.0052, wash: 0.28, flick: 0.16, sat: 0.68, lens: 0.28, blur: 0.44, on: [1.0, 1.0, 1.0, 1.0] },
     }
 }
 
@@ -3498,26 +3496,32 @@ fn vtx_params_scaled(preset: usize, intensity: f32) -> VtxParams {
     p.chroma *= k;
     p.wash *= k;
     p.flick *= k;
-    p.speck *= k;
     p.sat = 1.0 + (p.sat - 1.0) * k.min(1.1);
     p.lens *= k;
     p.blur *= k;
     p
 }
 
-const VTX_VS: &str = "#version 100\nattribute vec2 a_pos; varying vec2 v_uv;\nvoid main() {\n    v_uv = vec2(a_pos.x * 0.5 + 0.5, 1.0 - (a_pos.y * 0.5 + 0.5));\n    gl_Position = vec4(a_pos, 0.0, 1.0);\n}";
+const VTX_VS: &str = "#version 100\nattribute vec2 a_pos; varying vec2 v_uv; uniform float u_flip;\nvoid main() {\n    v_uv = vec2(a_pos.x, a_pos.y * u_flip) * 0.5 + 0.5;\n    gl_Position = vec4(a_pos, 0.0, 1.0);\n}";
 
-const VTX_FS: &str = r#"#version 100
+/// Lines and dots of an analog picture. Every dot has one colour, however
+/// large the window is, so the colours are worked out in a picture of this size
+/// (`VTX_FS`) and only bent and laid over the screen dot by dot (`VTX_SHOW`).
+const VTX_DOTS: (i32, i32) = (720, 520);
+
+/// What both steps need.
+const VTX_HEAD: &str = r#"#version 100
 #ifdef GL_ES
 precision highp float;
 #endif
 uniform sampler2D u_scene;
 uniform sampler2D u_prev;
-uniform float u_time, u_sig, u_sat, u_lens, u_blur, u_speed, u_impact, u_vib, u_expo, u_w, u_speck;
+uniform float u_time, u_sig, u_sat, u_lens, u_blur, u_speed, u_impact, u_vib, u_expo, u_w;
 uniform vec4 u_on;
 uniform vec4 u_p1;
 uniform vec4 u_p2;
 varying vec2 v_uv;
+const vec2 analog_res = vec2(720.0, 520.0);
 
 float h21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -3528,7 +3532,11 @@ float h21(vec2 p) {
 float luma_of(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
 }
+"#;
 
+/// Where on the analog picture a dot of the screen looks: lens, shaking,
+/// torn lines.
+const VTX_SHOW: &str = r#"
 void main() {
     float bad = clamp(1.0 - u_sig, 0.0, 1.0);
     vec2 uv = v_uv;
@@ -3548,22 +3556,48 @@ void main() {
     //    Bands/tears only appear with distance or impact interference (almost none at clean start)
     float band_gate = smoothstep(0.12, 0.65, bad + u_impact * 0.5);
     float row = floor(uv.y * 220.0);
-    float burst = step(0.84 - bad * 0.30, h21(vec2(floor(u_time * 6.0), floor(row * 0.125)))) * band_gate;
-    float tear = (h21(vec2(row, floor(u_time * 19.0))) - 0.5) * 0.042 * (0.20 * u_p1.z + bad) * burst;
-    float rb_sel = step(0.58 - bad * 0.25, h21(vec2(floor(row * 0.25), floor(u_time * 7.5))));
+    float tear = 0.0;
+    if (band_gate > 0.0 && h21(vec2(floor(u_time * 6.0), floor(row * 0.125))) >= 0.84 - bad * 0.30)
+        tear = (h21(vec2(row, floor(u_time * 19.0))) - 0.5) * 0.042 * (0.20 * u_p1.z + bad) * band_gate;
+    if (u_impact > 0.0) tear += u_impact * 0.018 * (h21(vec2(row, 3.7)) - 0.5);
     float hum = sin(uv.y * 18.85 + u_time * 0.7) * 0.0024 + sin(uv.y * 43.98 - u_time * 1.1) * 0.0016;
-    float roll = fract(uv.y * 0.5 + u_time * 0.09);
-    float stripe = smoothstep(0.0, 0.025, roll) * (1.0 - smoothstep(0.045, 0.07, roll));
-    uv.x += (tear + hum * (0.30 + bad * 0.70) + u_impact * 0.018 * (h21(vec2(row, 3.7)) - 0.5)) * u_on.y;
+    uv.x += (tear + hum * (0.30 + bad * 0.70)) * u_on.y;
 
     // Sparse macro block shift only when signal is heavily degraded
-    float bk = step(0.90 - bad * 0.25, h21(vec2(floor(uv.y * 24.0), floor(u_time * 3.0))));
-    uv.x += bk * bad * u_p1.z * (h21(vec2(floor(uv.y * 24.0), floor(u_time * 7.0))) - 0.5) * 1.5 * u_on.y;
+    if (h21(vec2(floor(uv.y * 24.0), floor(u_time * 3.0))) >= 0.90 - bad * 0.25)
+        uv.x += bad * u_p1.z * (h21(vec2(floor(uv.y * 24.0), floor(u_time * 7.0))) - 0.5) * 1.5 * u_on.y;
     uv = clamp(uv, 0.002, 0.998);
 
-    // Quantize sampling UV to authentic ~720x520 NTSC/PAL analog FPV resolution
-    vec2 analog_res = vec2(720.0, 520.0);
-    uv = mix(uv, (floor(uv * analog_res) + 0.5) / analog_res, u_on.x);
+    vec3 col = texture2D(u_scene, (floor(uv * analog_res) + 0.5) / analog_res).rgb;
+    // gentle corner vignette
+    col *= 1.0 - smoothstep(0.28, 0.68, r2) * 0.28 * min(lens_k * 2.2, 1.0);
+    // Rare brief RF whiteout only at severe link degradation
+    float dp = sin(u_time * 1.13) * sin(u_time * 0.371);
+    col = mix(col, vec3(0.88), step(0.988 - bad * 0.05, dp) * 0.22 * u_on.x);
+    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}"#;
+
+/// The colour of every dot of the analog picture.
+const VTX_FS: &str = r#"
+void main() {
+    float bad = clamp(1.0 - u_sig, 0.0, 1.0);
+    // (as VTX_SHOW does it: the grain hangs on the last digit)
+    vec2 uv = (floor(v_uv * analog_res) + 0.5) / analog_res;
+    float lens_k = u_lens * u_on.w;
+    // how far from the middle of the lens the dot is seen (VTX_SHOW, backwards)
+    vec2 c = uv - 0.5;
+    float r2 = dot(c, c);
+    float seen = r2;
+    for (int i = 0; i < 4; i++) {
+        float bent = mix(1.0, 0.94, min(lens_k * 5.0, 1.0)) + lens_k * (0.52 * r2 + 0.24 * r2 * r2);
+        r2 = seen / (bent * bent);
+    }
+    float row = floor(uv.y * 220.0);
+    float band_gate = smoothstep(0.12, 0.65, bad + u_impact * 0.5);
+    float burst = step(0.84 - bad * 0.30, h21(vec2(floor(u_time * 6.0), floor(row * 0.125)))) * band_gate;
+    float rb_sel = step(0.58 - bad * 0.25, h21(vec2(floor(row * 0.25), floor(u_time * 7.5))));
+    float roll = fract(uv.y * 0.5 + u_time * 0.09);
+    float stripe = smoothstep(0.0, 0.025, roll) * (1.0 - smoothstep(0.045, 0.07, roll));
 
     // 3. Slight chromatic aberration (edge-weighted) + composite Y/C split
     //    Crisp analog edge-enhanced luminance (Y) paired with horizontally
@@ -3653,217 +3687,164 @@ void main() {
     col = mix(vec3(lum), col, u_sat);
     // Analog CMOS highlight roll-off + gentle corner vignette
     col = col / (1.0 + col * 0.21) * 1.12;
-    col *= 1.0 - smoothstep(0.28, 0.68, r2) * 0.28 * min(lens_k * 2.2, 1.0);
-
-    // Rare brief RF whiteout only at severe link degradation
-    float dp = sin(u_time * 1.13) * sin(u_time * 0.371);
-    col = mix(col, vec3(0.88), step(0.988 - bad * 0.05, dp) * 0.22 * u_on.x);
-    col = mix(col, texture2D(u_scene, v_uv).rgb, u_p2.w);
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }"#;
+
+/// One of the two programs with the places of its uniforms.
+#[derive(Clone, Copy, Default)]
+struct VtxProg {
+    name: u32,
+    /// the square over all of the picture, as this program reads it
+    vao: u32,
+    loc: [i32; 16],
+}
 
 #[derive(Default)]
 struct VtxFx {
     /// miniquad's own vertex array object, rebound after every raw GL pass
     mq_vao: u32,
-    prog: u32,
-    blprog: u32,
-    blloc: i32,
-    vao: u32,
-    vbo: u32,
+    /// colours of the dots, and what lays them over the screen
+    dots: VtxProg,
+    show: VtxProg,
+    /// the dots; what the frame before showed at each of them
     tex: [u32; 2],
-    fbo: u32,
-    w: u32,
-    h: u32,
+    fbo: [u32; 2],
     /// window framebuffer size, set by the game before each pass
     screen: (i32, i32),
-    cur: usize,
-    loc: [i32; 16],
 }
 
 impl VtxFx {
-    fn ensure(&mut self, w: u32, h: u32) {
+    unsafe fn program(fs: &str) -> VtxProg {
         use miniquad::gl as qgl;
-        if self.prog == 0 {
-            const GL_VERTEX_ARRAY_BINDING: u32 = 0x85B5;
-            let mut vao = 0i32;
-            unsafe { qgl::glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &mut vao) };
-            self.mq_vao = vao as u32;
-            unsafe {
-                let vs = qgl::glCreateShader(qgl::GL_VERTEX_SHADER);
-                let fs = qgl::glCreateShader(qgl::GL_FRAGMENT_SHADER);
-                let sp = VTX_VS.as_ptr() as *const i8;
-                let fp = VTX_FS.as_ptr() as *const i8;
+        let mut p = VtxProg::default();
+        unsafe {
+            p.name = qgl::glCreateProgram();
+            for (nm, kind, text) in [("vs", qgl::GL_VERTEX_SHADER, VTX_VS.to_string()), ("fs", qgl::GL_FRAGMENT_SHADER, format!("{VTX_HEAD}{fs}"))] {
+                let sh = qgl::glCreateShader(kind);
+                let at = text.as_ptr() as *const i8;
                 // &str is not NUL-terminated: pass the byte length or the
                 // driver keeps reading into the next static's bytes
-                let sl = [VTX_VS.len() as i32];
-                let fl = [VTX_FS.len() as i32];
-                qgl::glShaderSource(vs, 1, &sp as *const *const i8, sl.as_ptr());
-                qgl::glShaderSource(fs, 1, &fp as *const *const i8, fl.as_ptr());
-                qgl::glCompileShader(vs);
-                qgl::glCompileShader(fs);
-                for (nm, sh) in [("vs", vs), ("fs", fs)] {
-                    let mut cs = 0i32;
-                    qgl::glGetShaderiv(sh, 0x8B81u32, &mut cs);
-                    if cs == 0 {
-                        let mut cl = 0i32;
-                        let mut cbuf = [0u8; 2048];
-                        qgl::glGetShaderInfoLog(sh, 2048, &mut cl, cbuf.as_mut_ptr() as *mut i8);
-                        let n = cl.max(0) as usize;
-                        eprintln!(
-                            "vtx: {nm} compile {cs} log {}",
-                            String::from_utf8_lossy(&cbuf[..n.min(2048)])
-                        );
-                    }
+                let len = [text.len() as i32];
+                qgl::glShaderSource(sh, 1, &at as *const *const i8, len.as_ptr());
+                qgl::glCompileShader(sh);
+                let mut cs = 0i32;
+                qgl::glGetShaderiv(sh, 0x8B81u32, &mut cs);
+                if cs == 0 {
+                    let mut cl = 0i32;
+                    let mut cbuf = [0u8; 2048];
+                    qgl::glGetShaderInfoLog(sh, 2048, &mut cl, cbuf.as_mut_ptr() as *mut i8);
+                    eprintln!("vtx: {nm} compile {cs} log {}", String::from_utf8_lossy(&cbuf[..(cl.max(0) as usize).min(2048)]));
                 }
-                self.prog = qgl::glCreateProgram();
-                qgl::glAttachShader(self.prog, vs);
-                qgl::glAttachShader(self.prog, fs);
-                qgl::glLinkProgram(self.prog);
-                let apos = qgl::glGetAttribLocation(self.prog, b"a_pos\0".as_ptr() as *const i8);
-                let names: [&[u8]; 14] = [
-                    b"u_scene\0", b"u_prev\0", b"u_time\0", b"u_sig\0", b"u_sat\0",
-                    b"u_lens\0", b"u_blur\0", b"u_speed\0", b"u_impact\0", b"u_vib\0",
-                    b"u_expo\0", b"u_w\0", b"u_on\0", b"u_p1\0",
-                ];
-                for (i, n) in names.iter().enumerate() {
-                    self.loc[i] = qgl::glGetUniformLocation(self.prog, n.as_ptr() as *const i8);
-                }
-                self.loc[14] = qgl::glGetUniformLocation(self.prog, b"u_p2\0".as_ptr() as *const i8);
-                self.loc[15] = qgl::glGetUniformLocation(self.prog, b"u_speck\0".as_ptr() as *const i8);
-                eprintln!("vtx: loc scene {} prev {} apos {}", self.loc[0], self.loc[1], apos);
-                // fullscreen quad
-                qgl::glGenVertexArrays(1, &mut self.vao);
-                qgl::glBindVertexArray(self.vao);
-                qgl::glGenBuffers(1, &mut self.vbo);
-                qgl::glBindBuffer(qgl::GL_ARRAY_BUFFER, self.vbo);
-                let quad: [f32; 8] = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0];
-                qgl::glBufferData(qgl::GL_ARRAY_BUFFER, 32, quad.as_ptr() as *const qgl::GLvoid, qgl::GL_STATIC_DRAW);
-                qgl::glEnableVertexAttribArray(apos as u32);
-                qgl::glVertexAttribPointer(apos as u32, 2, qgl::GL_FLOAT, 0, 8, std::ptr::null());
-                // two ping-pong textures + one fbo
-                qgl::glGenTextures(2, self.tex.as_mut_ptr());
-                qgl::glGenFramebuffers(1, &mut self.fbo);
-                for i in 0..2 {
-                    qgl::glBindTexture(qgl::GL_TEXTURE_2D, self.tex[i]);
-                    qgl::glTexParameteri(qgl::GL_TEXTURE_2D, qgl::GL_TEXTURE_MIN_FILTER, qgl::GL_LINEAR as i32);
-                    qgl::glTexParameteri(qgl::GL_TEXTURE_2D, qgl::GL_TEXTURE_MAG_FILTER, qgl::GL_LINEAR as i32);
-                    qgl::glTexParameteri(qgl::GL_TEXTURE_2D, qgl::GL_TEXTURE_WRAP_S, qgl::GL_CLAMP_TO_EDGE as i32);
-                    qgl::glTexParameteri(qgl::GL_TEXTURE_2D, qgl::GL_TEXTURE_WRAP_T, qgl::GL_CLAMP_TO_EDGE as i32);
-                    qgl::glTexImage2D(
-                        qgl::GL_TEXTURE_2D, 0, qgl::GL_RGBA as i32, w as i32, h as i32, 0,
-                        qgl::GL_RGBA, qgl::GL_UNSIGNED_BYTE, std::ptr::null(),
-                    );
-                }
-                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, self.fbo);
-                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, self.tex[0], 0);
-                qgl::glClearColor(0.0, 0.0, 0.0, 1.0);
-                qgl::glClear(qgl::GL_COLOR_BUFFER_BIT);
-                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, self.tex[1], 0);
-                qgl::glClear(qgl::GL_COLOR_BUFFER_BIT);
-                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
-                qgl::glBindVertexArray(self.mq_vao);
-                // raw-GL blit program: macroquad's batcher ignores unmanaged
-                // textures, so the ping-pong output goes to the screen
-                // through a shader of our own
-                let bvs = qgl::glCreateShader(qgl::GL_VERTEX_SHADER);
-                let bfs = qgl::glCreateShader(qgl::GL_FRAGMENT_SHADER);
-                let bvp = VTX_VS.as_ptr() as *const i8;
-                let bfs_src: &str =
-                    "#version 100\n#ifdef GL_ES\nprecision highp float;\n#endif\nuniform sampler2D u_t;\nvarying vec2 v_uv;\nvoid main() {\n    gl_FragColor = vec4(texture2D(u_t, v_uv).rgb, 1.0);\n}";
-                let bfpp = bfs_src.as_ptr() as *const i8;
-                let bl1 = [VTX_VS.len() as i32];
-                let bl2 = [bfs_src.len() as i32];
-                qgl::glShaderSource(bvs, 1, &bvp as *const *const i8, bl1.as_ptr());
-                qgl::glShaderSource(bfs, 1, &bfpp as *const *const i8, bl2.as_ptr());
-                qgl::glCompileShader(bvs);
-                qgl::glCompileShader(bfs);
-                let bp = qgl::glCreateProgram();
-                qgl::glAttachShader(bp, bvs);
-                qgl::glAttachShader(bp, bfs);
-                qgl::glLinkProgram(bp);
-                self.blprog = bp;
-                self.blloc = qgl::glGetUniformLocation(bp, b"u_t\0".as_ptr() as *const i8);
+                qgl::glAttachShader(p.name, sh);
+            }
+            qgl::glLinkProgram(p.name);
+            let names: [&[u8]; 16] = [
+                b"u_scene\0", b"u_prev\0", b"u_time\0", b"u_sig\0", b"u_sat\0",
+                b"u_lens\0", b"u_blur\0", b"u_speed\0", b"u_impact\0", b"u_vib\0",
+                b"u_expo\0", b"u_w\0", b"u_on\0", b"u_p1\0", b"u_p2\0", b"u_flip\0",
+            ];
+            for (l, n) in p.loc.iter_mut().zip(names) {
+                *l = qgl::glGetUniformLocation(p.name, n.as_ptr() as *const i8);
             }
         }
-        if (self.w, self.h) != (w, h) {
-            unsafe {
-                for i in 0..2 {
-                    qgl::glBindTexture(qgl::GL_TEXTURE_2D, self.tex[i]);
-                    qgl::glTexImage2D(
-                        qgl::GL_TEXTURE_2D, 0, qgl::GL_RGBA as i32, w as i32, h as i32, 0,
-                        qgl::GL_RGBA, qgl::GL_UNSIGNED_BYTE, std::ptr::null(),
-                    );
-                }
-                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, self.fbo);
-                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, self.tex[0], 0);
-                qgl::glClearColor(0.0, 0.0, 0.0, 1.0);
-                qgl::glClear(qgl::GL_COLOR_BUFFER_BIT);
-                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, self.tex[1], 0);
-                qgl::glClear(qgl::GL_COLOR_BUFFER_BIT);
-                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
-            }
-            self.w = w;
-            self.h = h;
-        }
+        p
     }
 
-    /// Run the pass; returns the GL name of the freshly posted frame.
-    /// Draws a ping-pong texture to the screen with a bare shader
-    fn blit(&self, tex: u32) {
+    fn ensure(&mut self) {
         use miniquad::gl as qgl;
-        let (fb_w, fb_h) = self.screen;
+        if self.dots.name != 0 {
+            return;
+        }
+        const GL_VERTEX_ARRAY_BINDING: u32 = 0x85B5;
         unsafe {
+            let mut vao = 0i32;
+            qgl::glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &mut vao);
+            self.mq_vao = vao as u32;
+            self.dots = Self::program(VTX_FS);
+            self.show = Self::program(VTX_SHOW);
+            // fullscreen quad
+            let mut vbo = 0;
+            qgl::glGenBuffers(1, &mut vbo);
+            qgl::glBindBuffer(qgl::GL_ARRAY_BUFFER, vbo);
+            let quad: [f32; 8] = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0];
+            qgl::glBufferData(qgl::GL_ARRAY_BUFFER, 32, quad.as_ptr() as *const qgl::GLvoid, qgl::GL_STATIC_DRAW);
+            for p in [&mut self.dots, &mut self.show] {
+                qgl::glGenVertexArrays(1, &mut p.vao);
+                qgl::glBindVertexArray(p.vao);
+                let at = qgl::glGetAttribLocation(p.name, b"a_pos\0".as_ptr() as *const i8) as u32;
+                qgl::glEnableVertexAttribArray(at);
+                qgl::glVertexAttribPointer(at, 2, qgl::GL_FLOAT, 0, 8, std::ptr::null());
+            }
+            qgl::glGenTextures(2, self.tex.as_mut_ptr());
+            qgl::glGenFramebuffers(2, self.fbo.as_mut_ptr());
+            for (tex, fbo) in self.tex.into_iter().zip(self.fbo) {
+                qgl::glBindTexture(qgl::GL_TEXTURE_2D, tex);
+                for (k, v) in [
+                    (qgl::GL_TEXTURE_MIN_FILTER, qgl::GL_LINEAR),
+                    (qgl::GL_TEXTURE_MAG_FILTER, qgl::GL_LINEAR),
+                    (qgl::GL_TEXTURE_WRAP_S, qgl::GL_CLAMP_TO_EDGE),
+                    (qgl::GL_TEXTURE_WRAP_T, qgl::GL_CLAMP_TO_EDGE),
+                ] {
+                    qgl::glTexParameteri(qgl::GL_TEXTURE_2D, k, v as i32);
+                }
+                qgl::glTexImage2D(
+                    qgl::GL_TEXTURE_2D, 0, qgl::GL_RGBA as i32, VTX_DOTS.0, VTX_DOTS.1, 0,
+                    qgl::GL_RGBA, qgl::GL_UNSIGNED_BYTE, std::ptr::null(),
+                );
+                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, fbo);
+                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, tex, 0);
+                qgl::glClearColor(0.0, 0.0, 0.0, 1.0);
+                qgl::glClear(qgl::GL_COLOR_BUFFER_BIT);
+            }
             qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
-            qgl::glViewport(0, 0, fb_w, fb_h);
-            qgl::glDisable(qgl::GL_DEPTH_TEST);
-            qgl::glDisable(qgl::GL_BLEND);
-            qgl::glUseProgram(self.blprog);
-            qgl::glActiveTexture(qgl::GL_TEXTURE0);
-            qgl::glBindTexture(qgl::GL_TEXTURE_2D, tex);
-            qgl::glUniform1i(self.blloc, 0);
-            qgl::glBindVertexArray(self.vao);
-            qgl::glDrawArrays(qgl::GL_TRIANGLE_STRIP, 0, 4);
             qgl::glBindVertexArray(self.mq_vao);
         }
     }
 
-    fn run(&mut self, scene_gl: u32, p: &VtxParams, u: &[f32; 10]) -> u32 {
+    /// The scene as the goggles show it, on the screen.
+    fn run(&mut self, scene_gl: u32, p: &VtxParams, u: &[f32; 10]) {
         use miniquad::gl as qgl;
-        let out = self.tex[self.cur ^ 1];
+        let [dots, before] = self.tex;
         unsafe {
-            qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, self.fbo);
-            // attach the write target for THIS frame (ping-pong): without
-            // this the fbo keeps sampling-and-writing one texture and the
-            // returned one stays black from frame 2 on
-            qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, out, 0);
-            qgl::glViewport(0, 0, self.w as i32, self.h as i32);
             qgl::glDisable(qgl::GL_DEPTH_TEST);
             qgl::glDisable(qgl::GL_BLEND);
             qgl::glDisable(qgl::GL_CULL_FACE);
-            qgl::glUseProgram(self.prog);
-            qgl::glActiveTexture(qgl::GL_TEXTURE0);
-            qgl::glBindTexture(qgl::GL_TEXTURE_2D, scene_gl);
-            qgl::glUniform1i(self.loc[0], 0);
-            qgl::glActiveTexture(0x84C1u32);
-            qgl::glBindTexture(qgl::GL_TEXTURE_2D, self.tex[self.cur]);
-            qgl::glUniform1i(self.loc[1], 1);
-            for (i, v) in u.iter().enumerate() {
-                qgl::glUniform1f(self.loc[2 + i], *v);
+            // the dots; the screen; and for the next frame what the screen
+            // shows at each dot (upside down, as this effect always had it)
+            for (prog, from, to, (w, h), flip) in [
+                (&self.dots, scene_gl, self.fbo[0], VTX_DOTS, 1.0),
+                (&self.show, dots, 0, self.screen, 1.0),
+                (&self.show, dots, self.fbo[1], VTX_DOTS, -1.0),
+            ] {
+                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, to);
+                qgl::glViewport(0, 0, w, h);
+                qgl::glUseProgram(prog.name);
+                qgl::glBindVertexArray(prog.vao);
+                qgl::glActiveTexture(qgl::GL_TEXTURE0);
+                qgl::glBindTexture(qgl::GL_TEXTURE_2D, from);
+                if from == scene_gl {
+                    qgl::glActiveTexture(0x84C1u32);
+                    qgl::glBindTexture(qgl::GL_TEXTURE_2D, before);
+                } else {
+                    // (never the one that is drawn to)
+                    qgl::glActiveTexture(0x84C1u32);
+                    qgl::glBindTexture(qgl::GL_TEXTURE_2D, 0);
+                }
+                qgl::glUniform1i(prog.loc[0], 0);
+                qgl::glUniform1i(prog.loc[1], 1);
+                for (l, v) in prog.loc[2..12].iter().zip(u) {
+                    qgl::glUniform1f(*l, *v);
+                }
+                qgl::glUniform4f(prog.loc[12], p.on[0], p.on[1], p.on[2], p.on[3]);
+                qgl::glUniform4f(prog.loc[13], p.grain, p.stat, p.interf, p.breakup);
+                qgl::glUniform4f(prog.loc[14], p.chroma, p.wash, p.flick, 0.0);
+                qgl::glUniform1f(prog.loc[15], flip);
+                qgl::glDrawArrays(qgl::GL_TRIANGLE_STRIP, 0, 4);
             }
-            qgl::glUniform4f(self.loc[12], p.on[0], p.on[1], p.on[2], p.on[3]);
-            qgl::glUniform4f(self.loc[13], p.grain, p.stat, p.interf, p.breakup);
-            qgl::glUniform4f(self.loc[14], p.chroma, p.wash, p.flick, 0.0);
-            qgl::glUniform1f(self.loc[15], p.speck);
-            qgl::glBindVertexArray(self.vao);
-            qgl::glDrawArrays(qgl::GL_TRIANGLE_STRIP, 0, 4);
             qgl::glBindVertexArray(self.mq_vao);
             qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
-            let (fb_w, fb_h) = self.screen;
-            qgl::glViewport(0, 0, fb_w, fb_h);
+            qgl::glViewport(0, 0, self.screen.0, self.screen.1);
         }
-        self.cur ^= 1;
-        out
     }
 }
 
@@ -18292,8 +18273,8 @@ async fn main() {
         // deferred 2D HUD/overlay quads so macroquad's 2D batcher never
         // overwrites the VTX blit with an unfiltered rt.texture draw ----
         if set_vtx && !menu && !shelf.building() && picker.is_none() {
-            if let Some((rt, w, h)) = scene_rt.as_ref() {
-                let (w, h) = (*w, *h);
+            if let Some((rt, w, _)) = scene_rt.as_ref() {
+                let w = *w;
                 let scene_id = rt.texture.raw_miniquad_id();
                 let gt = pic_clock as f32;
                 let sig_origin = spawn::pilot(&terrain).0;
@@ -18330,9 +18311,8 @@ async fn main() {
                     let scene_gl = ctx.texture_gl_name(scene_id);
                     let mut saved_bind = 0i32;
                     unsafe { qgl::glGetIntegerv(0x8069u32, &mut saved_bind) };
-                    fx.ensure(w, h);
-                    let out = fx.run(scene_gl, &par, &u);
-                    fx.blit(out);
+                    fx.ensure();
+                    fx.run(scene_gl, &par, &u);
                     unsafe {
                         qgl::glActiveTexture(qgl::GL_TEXTURE0);
                         qgl::glBindTexture(qgl::GL_TEXTURE_2D, saved_bind as u32);
@@ -23726,7 +23706,7 @@ mod realism_collision_rt_tests {
         let zero = vtx_params_scaled(1, 0.0);
         assert_eq!(zero.grain, 0.0);
         assert!((zero.sat - 1.0).abs() < 1e-6);
-        assert!(VTX_FS.contains("rf_ghost") && VTX_FS.contains("chroma_bleed") && VTX_FS.contains("rb_col"));
+        assert!(VTX_SHOW.contains("tear") && VTX_FS.contains("rf_ghost") && VTX_FS.contains("chroma_bleed") && VTX_FS.contains("rb_col"));
         assert!(!VTX_FS.contains(".max(") && !VTX_FS.contains(".min("), "GLSL must use max(a,b)/min(a,b)");
 
         // OSD layout defaults balance both left and right screen edges & migrate cleanly
