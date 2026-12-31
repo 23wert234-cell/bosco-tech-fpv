@@ -474,6 +474,7 @@ struct Look {
     /// with the light written in fs.glsl, and with that of light.rs; made when
     /// they are asked for
     sets: [Option<Vec<Option<Material>>>; 2],
+    used: Used,
     packs: Vec<StaticRanges>,
     parts: Vec<Piece>,
     /// the pictures by name, the one from the air, and the shadows' until the
@@ -501,7 +502,12 @@ struct Look {
     leaves: Texture2D,
     stones: Texture2D,
     /// the sun worked out beforehand, for grass and the old light
-    light: shade::Lit,
+    light: Arc<shade::Lit>,
+    garden: Garden,
+    /// there was a picture of it
+    grown: bool,
+    /// squares near the camera that are not there yet
+    bare: usize,
     /// grass by squares, made as one comes by: leaves seen from further off,
     /// those close by, stones
     turf: std::collections::HashMap<(i32, i32), Option<Turf>>,
@@ -513,7 +519,7 @@ struct Look {
 type Turf = (StaticRanges, Option<StaticRanges>, i32, i32, Vec3, Vec3);
 
 thread_local! {
-    static SCENE: std::cell::RefCell<Option<(Scene, Option<Look>)>> = const { std::cell::RefCell::new(None) };
+    static SCENE: std::cell::RefCell<Option<(Arc<Scene>, Option<Look>)>> = const { std::cell::RefCell::new(None) };
     /// what was worked out for it already
     #[cfg(not(target_arch = "wasm32"))]
     static COMING: std::cell::RefCell<Coming> = const { std::cell::RefCell::new(Coming::Nothing) };
@@ -652,7 +658,7 @@ pub fn here() -> bool {
 /// Take in what a map made.
 pub fn enter(scene: Scene) {
     eprintln!("look: {} corners, {} triangles, {} things", scene.kit.v.len(), scene.kit.t.len(), scene.kit.things.len());
-    SCENE.with(|s| *s.borrow_mut() = Some((scene, None)));
+    SCENE.with(|s| *s.borrow_mut() = Some((Arc::new(scene), None)));
 }
 
 /// A frame with nothing but a progress bar, `done` 0..1.
@@ -1284,6 +1290,21 @@ fn go_on<T>(f: &mut Making<T>) -> Option<T> {
 /// picture from the air are put in later.
 type Named = std::collections::HashMap<String, Texture2D>;
 
+/// One bit for each material something of the map is drawn with; empty until
+/// the map is worked out.
+type Used = Arc<std::sync::OnceLock<u64>>;
+
+fn used(packs: &[Pack]) -> u64 {
+    packs.iter().fold(0, |u, p| u | 1 << p.mat)
+}
+
+/// Whether nobody needs the ground `k`: a program takes up to half a second
+/// when it is compiled for the first time, and a map has a third fewer than there
+/// are. (The others are also for grass and trees, so they are always made.)
+fn idle(used: &Used, k: usize) -> bool {
+    k >= MATS && used.get().is_some_and(|u| u >> k & 1 == 0)
+}
+
 struct Mats {
     want: Quality,
     lit: bool,
@@ -1298,7 +1319,7 @@ struct Mats {
 impl Mats {
     /// Stops after every one of them, for a frame to be drawn or not.
     /// `named` are pictures the graphics card has already.
-    async fn new(pictures: Option<Arc<Pictures>>, style: &'static Style, mut named: Named, want: Quality, lit: bool) -> Mats {
+    async fn new(pictures: Option<Arc<Pictures>>, style: &'static Style, mut named: Named, want: Quality, lit: bool, used: Used) -> Mats {
         use macroquad::miniquad::{Comparison, CullFace, PipelineParams, UniformType};
         let low = want == Quality::Low;
         LOW.with(|l| l.set(low));
@@ -1306,6 +1327,10 @@ impl Mats {
             named
                 .entry(n.to_string())
                 .or_insert_with(|| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if crate::shaders::checking() {
+                        return Texture2D::from_image(&Image::gen_image_color(4, 4, GRAY));
+                    }
                     let img = &pictures.as_ref().expect("all pictures are there")[n];
                     if n == "env" {
                         return Texture2D::from_image(img);
@@ -1369,6 +1394,10 @@ impl Mats {
             let (kind, vertex, fragment) = if set.contains("PLANTS") { (crate::light::Kind::LookLeaf, &plants, &*leaf) } else { (crate::light::Kind::Look, &vs, &*set) };
             let new = lit.then(|| crate::light::patch(kind, vertex, fragment));
             let source = new.as_ref().map_or(ShaderSource::Glsl { vertex, fragment }, |n| ShaderSource::Glsl { vertex: &n.0, fragment: &n.1 });
+            #[cfg(not(target_arch = "wasm32"))]
+            if let ShaderSource::Glsl { vertex, fragment } = &source && crate::shaders::seen(vertex, fragment) {
+                return None;
+            }
             let m = load_material_small(source, params).map_err(|e| eprintln!("look: material failed ({e:?})")).ok()?;
             for (n, t) in &tex {
                 m.set_texture(n, t.clone());
@@ -1401,7 +1430,7 @@ impl Mats {
         let area = Vec4::ONE;
         let even = if style.painted && !low { "EVEN;" } else { "" };
         for (k, (b, scale, mean)) in style.pairs.iter().enumerate() {
-            let tex = [("Shade", shade.clone()), ("Map", air.clone()), ("TexB", get(&format!("{b}_all")))];
+            let tex = [("Shade", shade.clone()), ("Map", air.clone())];
             // (hue of the scan, turf; -, bumps, reflections)
             let (set, p) = match k as u8 {
                 CLIFF => ("GROUND;CLIFF", [1.144, 0.967, 0.835, 0.0, 0.0, 1.1, 0.5, 0.0]),
@@ -1416,7 +1445,7 @@ impl Mats {
             // both materials; only the second; far off; with puddles
             for more in ["DRY;", "DRY;ONE;", "FLAT;", if low { "FLAT;WET;" } else { "" }] {
                 Stop(false).await;
-                mats.push(make(&format!("{even}{more}{set}"), &tex, &mean));
+                mats.push(if idle(&used, mats.len()) { None } else { make(&format!("{even}{more}{set}"), &[tex.as_slice(), &[("TexB", get(&format!("{b}_all")))]].concat(), &mean) });
                 tex_of.push(get(&dirt));
             }
         }
@@ -1424,7 +1453,7 @@ impl Mats {
         let tex = [("Shade", shade.clone()), ("Map", air.clone()), ("TexB", get(&dirt))];
         for more in ["DRY;ONE;ONLYDIRT;", "FLAT;ONLYDIRT;"] {
             let [p1, p2] = nums([1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.6, 0.0]);
-            mats.push(make(&format!("{even}{more}GROUND;WEAR 6.0"), &tex, &[("Area", area), ("Mean", Vec4::new(style.dirt.2, style.dirt.2, style.dirt.1, style.dirt.1)), p1, p2]));
+            mats.push(if idle(&used, mats.len()) { None } else { make(&format!("{even}{more}GROUND;WEAR 6.0"), &tex, &[("Area", area), ("Mean", Vec4::new(style.dirt.2, style.dirt.2, style.dirt.1, style.dirt.1)), p1, p2]) });
             tex_of.push(get(&dirt));
         }
         let tex = [("Shade", shade.clone()), ("TexB", get(&format!("{}_all", style.pairs[CLIFF as usize].0)))];
@@ -1448,16 +1477,40 @@ impl Mats {
     }
 }
 
+/// For `shaders::check`: all materials of every map in both lights and for all
+/// presets, the grounds a map does not have too. How many sets there were.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn check(told: &mut impl FnMut(String)) -> usize {
+    let mut n = 0;
+    for leaf in [false, true] {
+        caster(leaf);
+    }
+    for (world, style) in places::styles() {
+        // (`Plain` is for browsers, which only have the old light)
+        for (want, name, lights) in [(Quality::Low, "LOW", 2), (Quality::Plain, "in a browser", 1), (Quality::Rich, "MEDIUM", 2), (Quality::Best, "ULTRA", 2)] {
+            for lit in &[false, true][..lights] {
+                let mut f: Making<Mats> = Box::pin(Mats::new(None, style, Named::new(), want, *lit, Used::default()));
+                while go_on(&mut f).is_none() {}
+                told(format!("{world}, preset {name}, {}", if *lit { "LIGHTING from MEDIUM on" } else { "LIGHTING LOW" }));
+                n += 1;
+            }
+        }
+        next_frame().await;
+    }
+    n
+}
+
 impl Look {
     /// `ready` are materials made before.
     async fn new(s: &Scene, mut c: Cooked, ready: Option<Mats>, mut show: Option<Bar>) -> Look {
         let t0 = std::time::Instant::now();
         let (want, sun) = (c.want, c.sun);
+        let used: Used = Arc::new(used(&c.packs).into());
         let Mats { lit, mats, mut tex_of, reads, named, .. } = match ready.filter(|m| m.want == want && m.style == s.style) {
             Some(m) => m,
             None => {
                 let p = c.pictures.take().unwrap_or_else(|| Arc::new(pictures(s.style, want)));
-                let mut f: Making<Mats> = Box::pin(Mats::new(Some(p), s.style, Named::new(), want, LIT.with(|l| l.get())));
+                let mut f: Making<Mats> = Box::pin(Mats::new(Some(p), s.style, Named::new(), want, LIT.with(|l| l.get()), used.clone()));
                 loop {
                     if let Some(m) = go_on(&mut f) {
                         break m;
@@ -1504,7 +1557,7 @@ impl Look {
             t.set_filter(FilterMode::Linear);
             (t, at)
         });
-        let mut look = Look { sets: [None, None], style: s.style, packs, parts, named, air, lamps, tex_of, shade: None, cast: [None, None], sun, want, axes, size, squares, stock, stand: woods.len(), woods, leaves, stones, light: c.light, turf: Default::default() };
+        let mut look = Look { sets: [None, None], used, style: s.style, packs, parts, named, air, lamps, tex_of, shade: None, cast: [None, None], sun, want, axes, size, squares, stock, stand: woods.len(), woods, leaves, stones, light: Arc::new(c.light), garden: Default::default(), grown: false, bare: 0, turf: Default::default() };
         look.put(lit, mats, reads);
         look
     }
@@ -1528,7 +1581,7 @@ impl Look {
             }
         }
         let wants = drawn(self.style);
-        if lit && mats.iter().enumerate().any(|(k, m)| m.is_none() && wants.get(k).is_none_or(|w| w.is_some())) {
+        if lit && mats.iter().enumerate().any(|(k, m)| m.is_none() && !idle(&self.used, k) && wants.get(k).is_none_or(|w| w.is_some())) {
             eprintln!("look: the old light stays");
             self.sets[1] = Some(Vec::new());
             return;
@@ -1540,7 +1593,7 @@ impl Look {
     fn choose(&mut self, lit: bool) -> usize {
         for lit in [lit, false] {
             if self.sets[lit as usize].is_none() {
-                let mut f: Making<Mats> = Box::pin(Mats::new(None, self.style, self.named.clone(), self.want, lit));
+                let mut f: Making<Mats> = Box::pin(Mats::new(None, self.style, self.named.clone(), self.want, lit, self.used.clone()));
                 let m = loop {
                     if let Some(m) = go_on(&mut f) {
                         break m;
@@ -1564,7 +1617,8 @@ struct Job {
     want: Quality,
     /// there before the rest
     scans: std::sync::mpsc::Receiver<Arc<Pictures>>,
-    made: std::thread::JoinHandle<(Arc<places::Place>, Scene, Cooked)>,
+    used: Used,
+    made: std::thread::JoinHandle<(Arc<places::Place>, Arc<Scene>, Cooked)>,
 }
 #[cfg(not(target_arch = "wasm32"))]
 static JOB: std::sync::Mutex<Option<Job>> = std::sync::Mutex::new(None);
@@ -1592,6 +1646,8 @@ pub fn early(world: &str, sun: Vec3) {
     }
     let (name, want, style) = (world.to_string(), wanted(), places::style(world));
     let (send, got) = std::sync::mpsc::channel();
+    let known = Used::default();
+    let tell = known.clone();
     let made = std::thread::spawn(move || {
         crate::cores::all();
         stand_back();
@@ -1606,12 +1662,13 @@ pub fn early(world: &str, sun: Vec3) {
             let place = t.spawn(|| { let _p = phase("  collision"); places::build(&name, plan) });
             let _p = phase("  cook");
             let cooked = cook(&scene, sun, want, || None);
+            let _ = tell.set(used(&cooked.packs));
             (place.join().unwrap(), cooked)
         });
         scans.join().unwrap();
         (place, scene, cooked)
     });
-    *job = Some(Job { world: world.to_string(), style, want, scans: got, made });
+    *job = Some(Job { world: world.to_string(), style, want, scans: got, used: known, made });
 }
 
 /// The materials while the map is on its way.
@@ -1631,9 +1688,9 @@ impl Coming {
     fn step(&mut self) -> bool {
         match self {
             Coming::Nothing => {
-                let scans = JOB.lock().unwrap().as_ref().and_then(|j| Some((j.scans.try_recv().ok()?, j.style, j.want)));
-                let Some((p, style, want)) = scans else { return true };
-                *self = Coming::Some(Box::pin(Mats::new(Some(p), style, Named::new(), want, LIT.with(|l| l.get()))));
+                let scans = JOB.lock().unwrap().as_ref().and_then(|j| Some((j.scans.try_recv().ok()?, j.style, j.want, j.used.clone())));
+                let Some((p, style, want, used)) = scans else { return true };
+                *self = Coming::Some(Box::pin(Mats::new(Some(p), style, Named::new(), want, LIT.with(|l| l.get()), used)));
             }
             Coming::Some(f) => {
                 if let Some(m) = go_on(f) {
@@ -1722,6 +1779,161 @@ pub fn arrived(_world: &str) -> Option<Arc<places::Place>> {
     None
 }
 
+/// Grass that would be seen by now is still being made.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn growing() -> bool {
+    SCENE.with(|s| s.borrow().as_ref().and_then(|s| s.1.as_ref()).is_some_and(|l| l.bare > 0))
+}
+
+/// Side of a square of grass.
+const S: f32 = 20.0;
+
+/// A square of grass before the graphics card has it.
+struct Bed {
+    v: Vec<SmallVertex>,
+    /// leaves, the ones only seen close by last, and how many are seen from afar
+    t: Vec<u16>,
+    n: i32,
+    rocks: Vec<u16>,
+    lo: Vec3,
+    hi: Vec3,
+}
+
+impl Bed {
+    fn new(s: &Scene, light: &shade::Lit, q: (i32, i32)) -> Option<Bed> {
+        Bed::lit(Bed::grown(s, q), light)
+    }
+
+    fn grown(s: &Scene, q: (i32, i32)) -> Kit {
+        let mut k = Kit::new();
+        k.sheet = s.kit.sheet;
+        if let Some(grow) = &s.grass {
+            grow(&mut k, &s.ground, vec2(q.0 as f32, q.1 as f32) * S, S);
+        }
+        k
+    }
+
+    fn lit(k: Kit, light: &shade::Lit) -> Option<Bed> {
+        if k.t.is_empty() || k.v.len() >= 65_536 {
+            return None;
+        }
+        let (lo, hi) = k.v.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, v| (b.0.min(v.position), b.1.max(v.position)));
+        let mut v = k.v;
+        for c in &mut v {
+            if c.normal.w == 0.0 {
+                c.normal.w = light.lit(c.position);
+            }
+        }
+        let v: Vec<SmallVertex> = v.iter().map(small).collect();
+        // (what is only seen close by comes last)
+        let of = |r: usize| k.t.iter().filter(move |t| r == if t.mat != Mat::Plants { 2 } else { (t.reach == 2) as usize }).flat_map(|t| t.i).map(|i| i as u16).collect::<Vec<u16>>();
+        let (mut t, more, rocks) = (of(0), of(1), of(2));
+        let n = t.len() as i32;
+        t.extend(&more);
+        Some(Bed { v, t, n, rocks, lo, hi })
+    }
+
+    fn upload(self, leaves: &Texture2D, stones: &Texture2D) -> Turf {
+        let rocks = (!self.rocks.is_empty()).then(|| StaticRanges::small(&self.v, &self.rocks, Some(stones.clone())));
+        (StaticRanges::small(&self.v, &self.t, Some(leaves.clone())), rocks, self.n, self.t.len() as i32, self.lo, self.hi)
+    }
+}
+
+/// Makes squares of grass on another thread while the game goes on: one takes
+/// longer than a frame may.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct Garden {
+    work: Option<Gardener>,
+    asked: Vec<(i32, i32)>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct Gardener {
+    ask: std::sync::mpsc::Sender<(i32, i32)>,
+    made: std::sync::mpsc::Receiver<((i32, i32), Option<Bed>)>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Garden {
+    /// Once a frame: a square that is ready. `soon` are those still to make,
+    /// the most urgent first.
+    fn next(&mut self, scene: &Arc<Scene>, light: &Arc<shade::Lit>, soon: &[(i32, i32)]) -> Option<((i32, i32), Option<Bed>)> {
+        let done = self.work.as_ref().and_then(|w| w.made.try_recv().ok());
+        if let Some((q, _)) = &done {
+            self.asked.retain(|a| a != q);
+        }
+        for q in soon {
+            if self.asked.len() >= 2 {
+                break;
+            }
+            if self.asked.contains(q) || done.as_ref().is_some_and(|d| d.0 == *q) {
+                continue;
+            }
+            let work = self.work.get_or_insert_with(|| {
+                let (scene, light) = (scene.clone(), light.clone());
+                let ((ask, asked), (give, made)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+                let thread = std::thread::spawn(move || {
+                    crate::cores::all();
+                    for q in asked {
+                        if give.send((q, Bed::new(&scene, &light, q))).is_err() {
+                            break;
+                        }
+                    }
+                });
+                Gardener { ask, made, thread }
+            });
+            if work.ask.send(*q).is_ok() {
+                self.asked.push(*q);
+            }
+        }
+        done
+    }
+
+    /// Nothing of the scene is in use any more, and what was begun is gone.
+    fn stop(&mut self) {
+        self.asked.clear();
+        if let Some(Gardener { ask, made, thread }) = self.work.take() {
+            drop((ask, made));
+            let _ = thread.join();
+        }
+    }
+}
+
+/// (else an edit right after a new look would find the scene still in use)
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Garden {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// The same without threads: in two frames.
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+struct Garden(Option<((i32, i32), Kit)>);
+
+#[cfg(target_arch = "wasm32")]
+impl Garden {
+    fn next(&mut self, scene: &Scene, light: &shade::Lit, soon: &[(i32, i32)]) -> Option<((i32, i32), Option<Bed>)> {
+        if let Some((q, k)) = self.0.take() {
+            return Some((q, Bed::lit(k, light)));
+        }
+        self.0 = soon.first().map(|q| (*q, Bed::grown(scene, *q)));
+        None
+    }
+
+    fn stop(&mut self) {
+        self.0 = None;
+    }
+}
+
+/// What to draw first, in one number: (what has holes, how far, buffer, place in it).
+fn order(holes: bool, far: usize, p: &Piece) -> u64 {
+    (holes as u64) << 63 | (far as u64).min(0x7ff) << 52 | (p.pack as u64) << 31 | p.runs[0].0 as u64
+}
+
 /// What to draw of the pieces of one buffer, in few calls.
 fn join(of: &[(bool, f32, &Piece)], sees: impl Fn(Vec3, Vec3) -> bool, runs: &mut Vec<(i32, i32)>) {
     runs.clear();
@@ -1761,18 +1973,20 @@ void main() {
     gl_FragColor = vec4(1.0);
 }";
 
+fn caster(leaf: bool) -> Material {
+    use macroquad::miniquad::{Comparison, PipelineParams};
+    let params = MaterialParams { pipeline_params: PipelineParams { depth_write: true, depth_test: Comparison::LessOrEqual, ..Default::default() }, ..Default::default() };
+    let fs = if leaf { CAST_FS.replacen("\n", "\n#define LEAF\n", 1) } else { CAST_FS.into() };
+    load_material_small(ShaderSource::Glsl { vertex: CAST_VS, fragment: &fs }, params).expect("a plain shader")
+}
+
 /// What throws shadows, for the picture `job` of light.rs.
 pub fn cast(cam: Vec3, reach: f32, job: usize, lit: &crate::light::Lit, sees: impl Fn(Vec3, Vec3) -> bool) {
-    use macroquad::miniquad::{Comparison, PipelineParams};
     SCENE.with(|s| {
         let mut s = s.borrow_mut();
         let Some((_, Some(look))) = s.as_mut() else { return };
         for (k, m) in look.cast.iter_mut().enumerate() {
-            m.get_or_insert_with(|| {
-                let params = MaterialParams { pipeline_params: PipelineParams { depth_write: true, depth_test: Comparison::LessOrEqual, ..Default::default() }, ..Default::default() };
-                let fs = if k == 1 { CAST_FS.replacen("\n", "\n#define LEAF\n", 1) } else { CAST_FS.into() };
-                load_material_small(ShaderSource::Glsl { vertex: CAST_VS, fragment: &fs }, params).expect("a plain shader")
-            });
+            m.get_or_insert_with(|| caster(k == 1));
         }
         let low = look.want == Quality::Low;
         // the picture of the whole map stays: all of it as from the same distance
@@ -1785,7 +1999,7 @@ pub fn cast(cam: Vec3, reach: f32, job: usize, lit: &crate::light::Lit, sees: im
             .map(|p| (p.mat == leaves, far(p.by.0, p.by.1) / if low { reach.min(1.0) * if p.mat == leaves { 0.3 } else { 0.6 } } else { reach.min(1.35) }, p))
             .filter(|(_, d, p)| *d >= p.near && *d < p.far)
             .collect();
-        seen.sort_by_key(|(holes, _, p)| (*holes, p.pack, p.runs[0].0));
+        seen.sort_by_cached_key(|(holes, _, p)| order(*holes, 0, p));
         let (mut on, mut runs) = (None, Vec::new());
         for of in seen.chunk_by(|a, b| a.2.pack == b.2.pack) {
             join(of, &sees, &mut runs);
@@ -1883,7 +2097,7 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, lit: &crate::light::Lit, s
             .collect();
         // near ones first, they hide the rest, but whole buffers at a time; what has holes last
         let band = |d: f32| [12.0, 40.0, 130.0].iter().filter(|b| d > **b).count();
-        seen.sort_by_key(|(holes, d, p)| (*holes, if *holes { ((d + 4.0).ln() * 8.0) as usize } else { band(*d) }, p.pack, p.runs[0].0));
+        seen.sort_by_cached_key(|(holes, d, p)| order(*holes, if *holes { ((d + 4.0).ln() * 8.0) as usize } else { band(*d) }, p));
         let mut on = (usize::MAX, 0);
         let mut runs: Vec<(i32, i32)> = Vec::new();
         for of in seen.chunk_by(|a, b| a.2.pack == b.2.pack) {
@@ -1902,49 +2116,38 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, lit: &crate::light::Lit, s
             }
             look.packs[p.pack].draw(&runs);
         }
-        // grass around the camera, one new square in a frame
-        if let Some(grow) = &scene.grass {
-            let light = &look.light;
-            const S: f32 = 20.0;
+        // grass around the camera
+        if scene.grass.is_some() {
             let far = if low { 26.0 * reach.min(1.0) } else { 52.0 * reach.min(1.35) };
+            let wide = far + S;
+            let high = cam.y - scene.ground.at(cam.x, cam.z);
             let c = |v: f32| (v / S).floor() as i32;
-            let mut near: Vec<(f32, (i32, i32))> = (c(cam.x - far)..=c(cam.x + far)).flat_map(|x| (c(cam.z - far)..=c(cam.z + far)).map(move |z| (x, z))).filter_map(|(x, z)| {
+            let mut near: Vec<(f32, (i32, i32))> = (c(cam.x - wide)..=c(cam.x + wide)).flat_map(|x| (c(cam.z - wide)..=c(cam.z + wide)).map(move |z| (x, z))).filter_map(|(x, z)| {
                 let lo = vec2(x as f32, z as f32) * S;
                 let q = vec2(cam.x, cam.z);
                 let d = q.distance(q.clamp(lo, lo + S));
-                (d < far && cam.y - scene.ground.at(cam.x, cam.z) < far * 1.5).then_some((d, (x, z)))
+                (d < wide && high < wide * 1.5).then_some((d, (x, z)))
             }).collect();
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut new = if look.turf.is_empty() { 12 } else { 1 };
-            for (_, q) in &near {
-                if new > 0 && !look.turf.contains_key(q) {
-                    new -= 1;
-                    let mut k = Kit::new();
-                    k.sheet = scene.kit.sheet;
-                    grow(&mut k, &scene.ground, vec2(q.0 as f32, q.1 as f32) * S, S);
-                    let made = (!k.t.is_empty() && k.v.len() < 65_536).then(|| {
-                        let (lo, hi) = k.v.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, v| (b.0.min(v.position), b.1.max(v.position)));
-                        let mut v = k.v;
-                        for c in &mut v {
-                            if c.normal.w == 0.0 {
-                                c.normal.w = light.lit(c.position);
-                            }
-                        }
-                        let v: Vec<SmallVertex> = v.iter().map(small).collect();
-                        // (what is only seen close by comes last)
-                        let of = |r: usize| k.t.iter().filter(move |t| r == if t.mat != Mat::Plants { 2 } else { (t.reach == 2) as usize }).flat_map(|t| t.i).map(|i| i as u16).collect::<Vec<u16>>();
-                        let (mut t, more, rocks) = (of(0), of(1), of(2));
-                        let n = t.len() as i32;
-                        t.extend(&more);
-                        let stones = (!rocks.is_empty()).then(|| StaticRanges::small(&v, &rocks, Some(look.stones.clone())));
-                        (StaticRanges::small(&v, &t, Some(look.leaves.clone())), stones, n, t.len() as i32, lo, hi)
-                    });
-                    look.turf.insert(*q, made);
+            // made before they come close enough to be seen
+            let soon = near.iter().map(|n| n.1).filter(|q| !look.turf.contains_key(q));
+            // (the first picture has some at once)
+            if !std::mem::replace(&mut look.grown, true) {
+                for q in soon.take(12).collect::<Vec<_>>() {
+                    let bed = Bed::new(scene, &look.light, q);
+                    look.turf.insert(q, bed.map(|b| b.upload(&look.leaves, &look.stones)));
+                }
+            } else {
+                let soon: Vec<(i32, i32)> = soon.collect();
+                if let Some((q, bed)) = look.garden.next(scene, &look.light, &soon) {
+                    look.turf.insert(q, bed.map(|b| b.upload(&look.leaves, &look.stones)));
                 }
             }
             if look.turf.len() > 220 {
                 look.turf.retain(|q, _| near.iter().any(|n| n.1 == *q));
             }
+            near.retain(|n| n.0 < far && high < far * 1.5);
+            look.bare = near.iter().filter(|n| !look.turf.contains_key(&n.1)).count();
             for mat in [Mat::Rock, Mat::Plants] {
                 let Some(m) = mats[mat as usize].as_ref() else { continue };
                 gl_use_material(m);

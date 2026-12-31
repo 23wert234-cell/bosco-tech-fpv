@@ -288,6 +288,14 @@ impl Display for ShaderType {
     }
 }
 
+/// Compare the cache with the driver at every draw: slow, for tests. And how
+/// often they were not the same.
+pub static CACHE_CHECK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static CACHE_WRONG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Shaders and programs the driver refused so far.
+pub static SHADERS_FAILED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 #[derive(Clone, Debug)]
 pub enum ShaderError {
     CompilationError {
@@ -1409,4 +1417,11 @@ pub trait RenderingBackend {
     /// NOTE: num_instances > 1 might be not supported by the GPU (gl2.1 and gles2).
     /// `features.instancing` check is required.
     fn draw(&self, base_element: i32, num_elements: i32, num_instances: i32);
+    /// `draw(first, count, 1)` for every range, in this order; one call to the
+    /// driver where it has one for that.
+    fn draw_ranges(&self, ranges: &[(i32, i32)]) {
+        for &(first, count) in ranges {
+            self.draw(first, count, 1);
+        }
+    }
 }

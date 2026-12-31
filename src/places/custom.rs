@@ -29,6 +29,10 @@ static MAP: std::sync::Mutex<Option<Arc<Map>>> = std::sync::Mutex::new(None);
 static GREEN: Style = ALL;
 static DRY: Style = ALL_DRY;
 
+/// Both, for `shaders::check`.
+#[cfg(not(target_arch = "wasm32"))]
+pub static STYLES: [(&str, &Style); 2] = [("own map", &GREEN), ("own map, desert", &DRY)];
+
 fn style_of(m: &Map) -> &'static Style {
     if m.spec.land == generate::DESERT { &DRY } else { &GREEN }
 }

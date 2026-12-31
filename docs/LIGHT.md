@@ -44,12 +44,22 @@ the picture is the same as before, dot for dot.
 Memory is the peak on the campus at 1280x720. There is no extra pass over the
 screen on any step.
 
-In the first seconds of flying the game may take the setting down a step if it
-stays under 53 FPS (or 88 % of a lower FPS cap). LIGHTING goes first, the
-render scale (to 0.75) only when no light is left. It says so on the screen,
-never goes up by itself, never picks HIGH or ULTRA, and LOWER IF SLOW in the
-video settings turns it off, as does any choice there. If the card says it is
-out of memory, LIGHTING goes down a step in any case.
+In the first seconds of flying on every map, and later after 15 slow seconds in
+a row, the game may take the setting down a step if it stays under 53 FPS (or
+88 % of a lower FPS cap). LIGHTING goes first, the render scale (to 0.75) only
+when no light is left. A slow spell in a race, an online game or a recording
+waits for its end, because a step can hold up the picture. It says so on the
+screen.
+
+What it took it gives back, one step while a map loads, at most once for every
+map until the game is closed, and never more than the player had. Before that at
+least 90 % of the frames must have needed no more than 40 % of their time, for
+20 seconds; how long the card works is known where OpenGL 3.3 tells it, else only
+the FPS count. Before a race that has to have been the same map. LOWER IF SLOW in
+the video settings turns all of this off, as does any choice there. If the card
+says it is out of memory, LIGHTING goes down a step in any case. `Watch` in
+`src/light.rs` decides; its tests fly on weak and strong computers made of
+numbers.
 
 What MEDIUM leaves to HIGH and ULTRA: scans and `lt_wear` beyond 45 m on walls
 and 34 m on the ground, relief of dirt beyond 18 m, soft shadow edges beyond 12 m, the finest octave of the
@@ -134,6 +144,12 @@ millisecond in a fragment shader, a quarter of what is written on it.
 
 ## For a new place or world
 
+- `BOSCO_SHADER_CHECK=1` has the driver make every shader of every map, step
+  and preset, and ends with 1 if it refused one (`src/shaders.rs`). The test of
+  the AppImage runs it. Without it a refused shader only means a missing thing.
+- `BOSCO_GL_CHECK=1` compares what the drawing library believes of the driver
+  with the driver at each draw, slowly. Raw OpenGL belongs into `run_gl`, after
+  which the library puts its state back.
 - The shared light needs nothing. A new shader needs an ending in
   `src/light/`, a `Kind` and `lit.apply` before it draws.
 - Meshes that throw shadows have to be drawn in the loop over `jobs` in

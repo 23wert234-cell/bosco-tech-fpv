@@ -3078,6 +3078,8 @@ void main() {
             c = mix(c, tar, m.r);
             // (what lies here at Palos Verdes, for the light)
             // beyond the map: the colours of the photograph
+            // (only there, and a little inside its rim)
+            if (max(abs(q.x - 0.5), abs(q.y - 0.5)) > 0.497 - d * 0.00001) {
             vec3 land = texture2D(Signs, wpos.xz / 24000.0 + 0.5).rgb;
             float near = clamp(1.8 - d / 2200.0, 0.0, 1.0);
             vec4 t = nz(wpos.xz * 0.0173);
@@ -3086,6 +3088,7 @@ void main() {
             side_ = mix(side_, vec3(0.15, 0.17, 0.09), smoothstep(0.50, 0.66, t.z) * 0.6 * near);
             side_ = mix(side_, mix(vec3(0.21, 0.22, 0.13), vec3(0.40, 0.35, 0.23), u.x * 0.6 + t.x * 0.4), smoothstep(0.985, 0.94, N.y) * 0.75);
             c = mix(side_, c, in_);
+            }
             flat_ = 1.0 - in_ * (1.0 - 0.8 * max(max(m.r, m.g), m.a * fair));
             bump *= 1.0 - flat_;
             rock = c;
@@ -3166,6 +3169,8 @@ void main() {
                 m = vec4(1.0, 0.0, 0.0, 0.0);
             }
             // beyond the map: the colours of the photograph, streets and roofs in them
+            // (only there, and a little inside its rim)
+            if (max(abs(q.x - 0.5), abs(q.y - 0.5)) > 0.497 - d * 0.00001) {
             vec3 land = texture2D(Signs, wpos.xz / 13000.0 + 0.5).rgb;
             float wet = smoothstep(0.16, 0.36, land.b - land.r);
             float near = clamp(1.8 - d / 2200.0, 0.0, 1.0);
@@ -3192,6 +3197,7 @@ void main() {
             // (seen from high up it is darker than the sky it mirrors)
             gloss = wet * (1.0 - in_) * 0.22;
             c = mix(side_, c, in_);
+            }
             flat_ = 1.0 - in_ * (1.0 - 0.8 * max(m.r, m.g));
             bump *= 1.0 - flat_;
             rock = c;
@@ -3215,7 +3221,11 @@ void main() {
             c = mix(c, sand, m.b);
             c = mix(c, lawn * (0.78 + 0.34 * fine.z) * (0.84 + 0.32 * grit.x), m.a);
             c = mix(c, tar, m.r);
+            // the bed of the river
+            c = mix(c, vec3(0.10, 0.13, 0.10) * (0.8 + 0.4 * fine.x), smoothstep(-7.0, -7.6, wpos.y));
             // beyond the map: woods and parks, roofs, the river
+            // (only there, and a little inside its rim)
+            if (max(abs(q.x - 0.5), abs(q.y - 0.5)) > 0.497 - d * 0.00001) {
             vec4 land = texture2D(Signs, wpos.xz / 12000.0 + 0.5);
             float roofs = smoothstep(1880.0, 2050.0, max(abs(wpos.x), abs(wpos.z)));
             vec2 w = wpos.xz + (big.xy - 0.5) * 60.0;
@@ -3227,11 +3237,10 @@ void main() {
             vec3 side_ = mix(town, vec3(0.38, 0.38, 0.37), 1.0 - roofs);
             side_ = mix(side_, mix(vec3(0.13, 0.20, 0.08), vec3(0.24, 0.31, 0.13), t.x), smoothstep(0.35, 0.65, land.g));
             float wet = smoothstep(0.35, 0.65, land.b);
-            // the bed of the river
-            c = mix(c, vec3(0.10, 0.13, 0.10) * (0.8 + 0.4 * fine.x), smoothstep(-7.0, -7.6, wpos.y));
             side_ = mix(side_, vec3(0.12, 0.19, 0.17), wet);
             gloss = wet * (1.0 - in_) * 0.8;
             c = mix(side_, c, in_);
+            }
             flat_ = 1.0 - in_ * (1.0 - 0.8 * max(m.r, m.g));
             bump *= 1.0 - flat_;
             rock = c;
@@ -4383,6 +4392,26 @@ pub mod solid_columns {
             Out { half, rock, runs, boxes }
         })
     }
+}
+
+/// For `shaders::check`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn check(told: &mut impl FnMut(String)) {
+    let vs = FOG_VS.replace("varying lowp", "varying highp");
+    let _ = load_material(ShaderSource::Glsl { vertex: &vs, fragment: FS }, params());
+    told("places in the old light".into());
+    for (kind, world) in WORLDS.iter().enumerate().filter(|w| modern(w.1).is_none()) {
+        crate::light::load(crate::light::Kind::Place(look(kind)), &vs, FS, params());
+        told(world.to_string());
+    }
+}
+
+/// Every map of the modern look with what it is made of.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn styles() -> Vec<(&'static str, &'static look::Style)> {
+    let mut all: Vec<_> = WORLDS.iter().filter(|w| **w != CUSTOM).filter_map(|w| Some((*w, modern(w)?.1))).collect();
+    all.extend(custom::STYLES);
+    all
 }
 
 #[cfg(test)]

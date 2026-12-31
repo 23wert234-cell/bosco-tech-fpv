@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 const WEB: bool = cfg!(target_arch = "wasm32");
 /// A cap this close to the screen's rate is the screen's rate (59.94 Hz).
 const NEAR: f32 = 1.5;
+/// Frames a second of a menu nobody sees: the music goes on.
+const AWAY: u32 = 10;
 
 /// BOSCO_NOVSYNC, which --benchmark sets as well: never wait for the screen.
 pub fn never() -> bool {
@@ -77,10 +79,27 @@ impl Pace {
         self.unseen.is_some()
     }
 
-    /// MAX FPS, and a limit for a window that waits for nothing.
+    /// MAX FPS, and a limit for a window that waits for nothing. `still`:
+    /// nobody flies, there is only a menu, and whether its window is put away.
+    /// Then more pictures than the screen shows are nothing but heat.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    pub fn cap(&self, cap: u32) -> u32 {
-        if self.unseen.is_some() && !(1..60).contains(&cap) { 60 } else { cap }
+    pub fn cap(&self, cap: u32, still: Option<bool>) -> u32 {
+        let most = match (still, self.hz) {
+            _ if never() => 0,
+            (Some(true), _) => AWAY,
+            (Some(false), Some(hz)) => (hz.ceil() as u32).max(60),
+            _ if self.unseen.is_some() => 60,
+            _ => 0,
+        };
+        if most > 0 && (cap == 0 || cap > most) { most } else { cap }
+    }
+
+    /// What [`Pace::cap`] calls still. `ui`: a menu, a pause or the editor.
+    /// With others on a server, or while something is recorded, it isn't: that
+    /// goes on whoever looks.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn still(ui: bool, online: bool, recorded: bool, hidden: bool) -> Option<bool> {
+        (ui && !online && !recorded).then_some(hidden)
     }
 
     pub fn row(&self, vsync: bool) -> String {
@@ -165,10 +184,10 @@ mod tests {
         // one slow frame is a map that loads
         let mut p = Pace::default();
         assert!(!p.unseen_at(t, true, 3.0) && !p.unseen_at(t, true, 0.016));
-        assert_eq!(p.cap(0), 0);
+        assert_eq!(p.cap(0, None), 0);
         // one a second
         assert!(!p.unseen_at(t, true, 1.0) && !p.unseen_at(t, true, 1.0) && p.unseen_at(t, true, 1.0));
-        assert_eq!((p.cap(0), p.cap(240), p.cap(30)), (60, 60, 30));
+        assert_eq!((p.cap(0, None), p.cap(240, None), p.cap(30, None)), (60, 60, 30));
         assert!(p.unseen_at(t + s(5), true, 0.016));
         // tried again: still hidden, or back
         assert!(!p.unseen_at(t + s(11), true, 0.016) && p.unseen_at(t + s(12), true, 1.0));
@@ -176,6 +195,49 @@ mod tests {
         // alone it is as it was
         for _ in 0..9 {
             assert!(!p.unseen_at(t + s(30), false, 1.0));
+        }
+    }
+
+    #[test]
+    fn a_menu_draws_what_the_screen_shows_and_hardly_anything_when_put_away() {
+        let p = Pace { hz: Some(143.98), ..Default::default() };
+        let menu = |cap| p.cap(cap, Some(false));
+        assert_eq!((menu(0), menu(240), menu(144), menu(60)), (144, 144, 144, 60));
+        assert_eq!((p.cap(0, Some(true)), p.cap(60, Some(true))), (10, 10));
+        // a flight is as fast as it was
+        assert_eq!((p.cap(0, None), p.cap(240, None)), (0, 240));
+        // a slow or unknown screen is no reason for a sluggish pointer
+        assert_eq!(Pace { hz: Some(30.0), ..Default::default() }.cap(0, Some(false)), 60);
+        assert_eq!(Pace::default().cap(0, Some(false)), 0);
+    }
+
+    #[test]
+    fn only_a_menu_of_ones_own_is_still() {
+        assert_eq!((Pace::still(true, false, false, false), Pace::still(true, false, false, true)), (Some(false), Some(true)));
+        // a flight; a lobby or a server; a recording
+        assert_eq!([Pace::still(false, false, false, true), Pace::still(true, true, false, true), Pace::still(true, false, true, true)], [None; 3]);
+    }
+
+    #[test]
+    fn a_menu_waits_after_its_picture_is_shown_and_only_once() {
+        use macroquad::miniquad::pace::{rest_until, shown};
+        let (t, s) = (Instant::now(), Duration::from_millis);
+        rest_until(t + s(60));
+        assert!(t.elapsed() < s(50));
+        shown();
+        assert!(t.elapsed() >= s(60));
+        let t = Instant::now();
+        shown();
+        assert!(t.elapsed() < s(50));
+        // and there: with the picture out, before the next events
+        for (file, swap) in [
+            (include_str!("../vendor-miniquad/src/native/linux_x11.rs"), "swap(egl_display, egl_surface);"),
+            (include_str!("../vendor-miniquad/src/native/linux_x11.rs"), "glx.swap_buffers(display.display, glx_window);"),
+            (include_str!("../vendor-miniquad/src/native/linux_wayland.rs"), "(libegl.eglSwapBuffers)(egl_display, egl_surface);"),
+            (include_str!("../vendor-miniquad/src/native/windows.rs"), "SwapBuffers(display.dc);"),
+        ] {
+            let after = file.rsplit(swap).next().unwrap();
+            assert!(after.find("crate::pace::shown();").is_some_and(|at| at < 160), "{swap}");
         }
     }
 
@@ -235,10 +297,12 @@ mod tests {
     fn a_slow_screen_is_no_slow_game() {
         let p = |hz| Pace { hz, ..Default::default() };
         assert_eq!([p(Some(50.0)).most(0), p(Some(50.0)).most(60), p(Some(144.0)).most(60), p(None).most(0), p(None).most(120)], [50, 50, 60, 0, 120]);
-        let mut w = crate::light::Watch::default();
-        let most = p(Some(48.0)).most(0);
-        assert!(!(0..2000).any(|_| w.slow(1.0 / 48.0, 1, most)), "48 FPS on a screen of 48 Hz");
-        let mut w = crate::light::Watch::default();
-        assert!((0..2000).any(|_| w.slow(1.0 / 40.0, 1, most)), "40 FPS there are slow");
+        let cap = p(Some(48.0)).most(0);
+        let slow = |fps: f32| {
+            let mut w = crate::light::Watch::default();
+            (0..2000).any(|_| w.frame(&crate::light::Flown { dt: 1.0 / fps, work: None, level: 1, cap, map: "", busy: false }))
+        };
+        assert!(!slow(48.0), "48 FPS on a screen of 48 Hz");
+        assert!(slow(40.0), "40 FPS there are slow");
     }
 }

@@ -15,6 +15,8 @@ mod platform;
 use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
 #[cfg(not(target_arch = "wasm32"))]
 mod devices;
+#[cfg(not(target_arch = "wasm32"))]
+mod shaders;
 
 mod aero;
 mod airframe;
@@ -921,6 +923,16 @@ fn later<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T {
 fn texture_later(path: &'static str) -> impl FnOnce() -> Texture2D {
     let img = later(move || Image::from_file_with_format(&std::fs::read(path).unwrap(), None).unwrap());
     || Texture2D::from_image(&img())
+}
+
+/// The rock of steep slopes and boulders.
+const CLIFF: &str = "assets/cliff_wall.png";
+
+/// Whether the land of this world is made here, with cliffs. (Of the real
+/// places one has boulders.)
+#[cfg(target_arch = "wasm32")]
+fn needs_cliffs(world: &str) -> bool {
+    !places::is(world) && world != voxel::WORLD
 }
 
 /// The ground texture of a world and its path; keeps `now` if it is the same.
@@ -2318,10 +2330,13 @@ struct Opts {
     /// files migrate to MEDIUM (2)
     #[serde(default = "default_rt")]
     rt: usize,
-    /// the game may lower `rt` once if the first seconds are slow; a choice in
+    /// the game may lower `rt` while it is slow and bring it back; a choice in
     /// the menu ends that (none: a file from before)
     #[serde(default)]
     rt_auto: Option<bool>,
+    /// `rt` and `rscale` before the game lowered them; 0, 0 if it did not
+    #[serde(default)]
+    own_light: [usize; 2],
     /// graphics scalability preset (0=LOW .. 4=EPIC)
     #[serde(default = "default_gfx_preset")]
     gfx_preset: usize,
@@ -2729,6 +2744,7 @@ fn opts_defaults() -> Opts {
         rscale: default_rscale(),
         rt: default_rt(),
         rt_auto: Some(true),
+        own_light: [0, 0],
         gfx_preset: default_gfx_preset(),
         foliage_q: default_qual(),
         grass_q: default_grass(),
@@ -3498,8 +3514,6 @@ struct VtxParams {
     chroma: f32,
     wash: f32,
     flick: f32,
-    // white/black speckle density
-    speck: f32,
     sat: f32,
     lens: f32,
     blur: f32,
@@ -3508,11 +3522,11 @@ struct VtxParams {
 
 fn vtx_params(p: usize) -> VtxParams {
     match p {
-        0 => VtxParams { grain: 0.04, stat: 0.03, interf: 0.08, breakup: 0.00, chroma: 0.0009, wash: 0.05, flick: 0.015, speck: 0.0005, sat: 1.02, lens: 0.10, blur: 0.08, on: [1.0, 1.0, 1.0, 1.0] },
-        1 => VtxParams { grain: 0.075, stat: 0.07, interf: 0.24, breakup: 0.04, chroma: 0.0018, wash: 0.09, flick: 0.035, speck: 0.0014, sat: 0.94, lens: 0.15, blur: 0.15, on: [1.0, 1.0, 1.0, 1.0] },
-        2 => VtxParams { grain: 0.13, stat: 0.15, interf: 0.45, breakup: 0.12, chroma: 0.0026, wash: 0.14, flick: 0.065, speck: 0.0032, sat: 0.88, lens: 0.19, blur: 0.22, on: [1.0, 1.0, 1.0, 1.0] },
-        3 => VtxParams { grain: 0.20, stat: 0.26, interf: 0.72, breakup: 0.28, chroma: 0.0036, wash: 0.20, flick: 0.11, speck: 0.0060, sat: 0.80, lens: 0.24, blur: 0.30, on: [1.0, 1.0, 1.0, 1.0] },
-        _ => VtxParams { grain: 0.28, stat: 0.40, interf: 0.95, breakup: 0.52, chroma: 0.0052, wash: 0.28, flick: 0.16, speck: 0.0100, sat: 0.68, lens: 0.28, blur: 0.44, on: [1.0, 1.0, 1.0, 1.0] },
+        0 => VtxParams { grain: 0.04, stat: 0.03, interf: 0.08, breakup: 0.00, chroma: 0.0009, wash: 0.05, flick: 0.015, sat: 1.02, lens: 0.10, blur: 0.08, on: [1.0, 1.0, 1.0, 1.0] },
+        1 => VtxParams { grain: 0.075, stat: 0.07, interf: 0.24, breakup: 0.04, chroma: 0.0018, wash: 0.09, flick: 0.035, sat: 0.94, lens: 0.15, blur: 0.15, on: [1.0, 1.0, 1.0, 1.0] },
+        2 => VtxParams { grain: 0.13, stat: 0.15, interf: 0.45, breakup: 0.12, chroma: 0.0026, wash: 0.14, flick: 0.065, sat: 0.88, lens: 0.19, blur: 0.22, on: [1.0, 1.0, 1.0, 1.0] },
+        3 => VtxParams { grain: 0.20, stat: 0.26, interf: 0.72, breakup: 0.28, chroma: 0.0036, wash: 0.20, flick: 0.11, sat: 0.80, lens: 0.24, blur: 0.30, on: [1.0, 1.0, 1.0, 1.0] },
+        _ => VtxParams { grain: 0.28, stat: 0.40, interf: 0.95, breakup: 0.52, chroma: 0.0052, wash: 0.28, flick: 0.16, sat: 0.68, lens: 0.28, blur: 0.44, on: [1.0, 1.0, 1.0, 1.0] },
     }
 }
 
@@ -3527,26 +3541,32 @@ fn vtx_params_scaled(preset: usize, intensity: f32) -> VtxParams {
     p.chroma *= k;
     p.wash *= k;
     p.flick *= k;
-    p.speck *= k;
     p.sat = 1.0 + (p.sat - 1.0) * k.min(1.1);
     p.lens *= k;
     p.blur *= k;
     p
 }
 
-const VTX_VS: &str = "#version 100\nattribute vec2 a_pos; varying vec2 v_uv;\nvoid main() {\n    v_uv = vec2(a_pos.x * 0.5 + 0.5, 1.0 - (a_pos.y * 0.5 + 0.5));\n    gl_Position = vec4(a_pos, 0.0, 1.0);\n}";
+const VTX_VS: &str = "#version 100\nattribute vec2 a_pos; varying vec2 v_uv; uniform float u_flip;\nvoid main() {\n    v_uv = vec2(a_pos.x, a_pos.y * u_flip) * 0.5 + 0.5;\n    gl_Position = vec4(a_pos, 0.0, 1.0);\n}";
 
-const VTX_FS: &str = r#"#version 100
+/// Lines and dots of an analog picture. Every dot has one colour, however
+/// large the window is, so the colours are worked out in a picture of this size
+/// (`VTX_FS`) and only bent and laid over the screen dot by dot (`VTX_SHOW`).
+const VTX_DOTS: (i32, i32) = (720, 520);
+
+/// What both steps need.
+const VTX_HEAD: &str = r#"#version 100
 #ifdef GL_ES
 precision highp float;
 #endif
 uniform sampler2D u_scene;
 uniform sampler2D u_prev;
-uniform float u_time, u_sig, u_sat, u_lens, u_blur, u_speed, u_impact, u_vib, u_expo, u_w, u_speck;
+uniform float u_time, u_sig, u_sat, u_lens, u_blur, u_speed, u_impact, u_vib, u_expo, u_w;
 uniform vec4 u_on;
 uniform vec4 u_p1;
 uniform vec4 u_p2;
 varying vec2 v_uv;
+const vec2 analog_res = vec2(720.0, 520.0);
 
 float h21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -3557,7 +3577,11 @@ float h21(vec2 p) {
 float luma_of(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
 }
+"#;
 
+/// Where on the analog picture a dot of the screen looks: lens, shaking,
+/// torn lines.
+const VTX_SHOW: &str = r#"
 void main() {
     float bad = clamp(1.0 - u_sig, 0.0, 1.0);
     vec2 uv = v_uv;
@@ -3577,22 +3601,48 @@ void main() {
     //    Bands/tears only appear with distance or impact interference (almost none at clean start)
     float band_gate = smoothstep(0.12, 0.65, bad + u_impact * 0.5);
     float row = floor(uv.y * 220.0);
-    float burst = step(0.84 - bad * 0.30, h21(vec2(floor(u_time * 6.0), floor(row * 0.125)))) * band_gate;
-    float tear = (h21(vec2(row, floor(u_time * 19.0))) - 0.5) * 0.042 * (0.20 * u_p1.z + bad) * burst;
-    float rb_sel = step(0.58 - bad * 0.25, h21(vec2(floor(row * 0.25), floor(u_time * 7.5))));
+    float tear = 0.0;
+    if (band_gate > 0.0 && h21(vec2(floor(u_time * 6.0), floor(row * 0.125))) >= 0.84 - bad * 0.30)
+        tear = (h21(vec2(row, floor(u_time * 19.0))) - 0.5) * 0.042 * (0.20 * u_p1.z + bad) * band_gate;
+    if (u_impact > 0.0) tear += u_impact * 0.018 * (h21(vec2(row, 3.7)) - 0.5);
     float hum = sin(uv.y * 18.85 + u_time * 0.7) * 0.0024 + sin(uv.y * 43.98 - u_time * 1.1) * 0.0016;
-    float roll = fract(uv.y * 0.5 + u_time * 0.09);
-    float stripe = smoothstep(0.0, 0.025, roll) * (1.0 - smoothstep(0.045, 0.07, roll));
-    uv.x += (tear + hum * (0.30 + bad * 0.70) + u_impact * 0.018 * (h21(vec2(row, 3.7)) - 0.5)) * u_on.y;
+    uv.x += (tear + hum * (0.30 + bad * 0.70)) * u_on.y;
 
     // Sparse macro block shift only when signal is heavily degraded
-    float bk = step(0.90 - bad * 0.25, h21(vec2(floor(uv.y * 24.0), floor(u_time * 3.0))));
-    uv.x += bk * bad * u_p1.z * (h21(vec2(floor(uv.y * 24.0), floor(u_time * 7.0))) - 0.5) * 1.5 * u_on.y;
+    if (h21(vec2(floor(uv.y * 24.0), floor(u_time * 3.0))) >= 0.90 - bad * 0.25)
+        uv.x += bad * u_p1.z * (h21(vec2(floor(uv.y * 24.0), floor(u_time * 7.0))) - 0.5) * 1.5 * u_on.y;
     uv = clamp(uv, 0.002, 0.998);
 
-    // Quantize sampling UV to authentic ~720x520 NTSC/PAL analog FPV resolution
-    vec2 analog_res = vec2(720.0, 520.0);
-    uv = mix(uv, (floor(uv * analog_res) + 0.5) / analog_res, u_on.x);
+    vec3 col = texture2D(u_scene, (floor(uv * analog_res) + 0.5) / analog_res).rgb;
+    // gentle corner vignette
+    col *= 1.0 - smoothstep(0.28, 0.68, r2) * 0.28 * min(lens_k * 2.2, 1.0);
+    // Rare brief RF whiteout only at severe link degradation
+    float dp = sin(u_time * 1.13) * sin(u_time * 0.371);
+    col = mix(col, vec3(0.88), step(0.988 - bad * 0.05, dp) * 0.22 * u_on.x);
+    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}"#;
+
+/// The colour of every dot of the analog picture.
+const VTX_FS: &str = r#"
+void main() {
+    float bad = clamp(1.0 - u_sig, 0.0, 1.0);
+    // (as VTX_SHOW does it: the grain hangs on the last digit)
+    vec2 uv = (floor(v_uv * analog_res) + 0.5) / analog_res;
+    float lens_k = u_lens * u_on.w;
+    // how far from the middle of the lens the dot is seen (VTX_SHOW, backwards)
+    vec2 c = uv - 0.5;
+    float r2 = dot(c, c);
+    float seen = r2;
+    for (int i = 0; i < 4; i++) {
+        float bent = mix(1.0, 0.94, min(lens_k * 5.0, 1.0)) + lens_k * (0.52 * r2 + 0.24 * r2 * r2);
+        r2 = seen / (bent * bent);
+    }
+    float row = floor(uv.y * 220.0);
+    float band_gate = smoothstep(0.12, 0.65, bad + u_impact * 0.5);
+    float burst = step(0.84 - bad * 0.30, h21(vec2(floor(u_time * 6.0), floor(row * 0.125)))) * band_gate;
+    float rb_sel = step(0.58 - bad * 0.25, h21(vec2(floor(row * 0.25), floor(u_time * 7.5))));
+    float roll = fract(uv.y * 0.5 + u_time * 0.09);
+    float stripe = smoothstep(0.0, 0.025, roll) * (1.0 - smoothstep(0.045, 0.07, roll));
 
     // 3. Slight chromatic aberration (edge-weighted) + composite Y/C split
     //    Crisp analog edge-enhanced luminance (Y) paired with horizontally
@@ -3682,217 +3732,170 @@ void main() {
     col = mix(vec3(lum), col, u_sat);
     // Analog CMOS highlight roll-off + gentle corner vignette
     col = col / (1.0 + col * 0.21) * 1.12;
-    col *= 1.0 - smoothstep(0.28, 0.68, r2) * 0.28 * min(lens_k * 2.2, 1.0);
-
-    // Rare brief RF whiteout only at severe link degradation
-    float dp = sin(u_time * 1.13) * sin(u_time * 0.371);
-    col = mix(col, vec3(0.88), step(0.988 - bad * 0.05, dp) * 0.22 * u_on.x);
-    col = mix(col, texture2D(u_scene, v_uv).rgb, u_p2.w);
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }"#;
+
+/// One of the two programs with the places of its uniforms.
+#[derive(Clone, Copy, Default)]
+struct VtxProg {
+    name: u32,
+    /// the square over all of the picture, as this program reads it
+    vao: u32,
+    loc: [i32; 16],
+}
 
 #[derive(Default)]
 struct VtxFx {
     /// miniquad's own vertex array object, rebound after every raw GL pass
     mq_vao: u32,
-    prog: u32,
-    blprog: u32,
-    blloc: i32,
-    vao: u32,
-    vbo: u32,
+    /// colours of the dots, and what lays them over the screen
+    dots: VtxProg,
+    show: VtxProg,
+    /// the dots; what the frame before showed at each of them
     tex: [u32; 2],
-    fbo: u32,
-    w: u32,
-    h: u32,
+    fbo: [u32; 2],
     /// window framebuffer size, set by the game before each pass
     screen: (i32, i32),
-    cur: usize,
-    loc: [i32; 16],
 }
 
 impl VtxFx {
-    fn ensure(&mut self, w: u32, h: u32) {
+    unsafe fn program(fs: &str) -> VtxProg {
         use miniquad::gl as qgl;
-        if self.prog == 0 {
-            const GL_VERTEX_ARRAY_BINDING: u32 = 0x85B5;
-            let mut vao = 0i32;
-            unsafe { qgl::glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &mut vao) };
-            self.mq_vao = vao as u32;
-            unsafe {
-                let vs = qgl::glCreateShader(qgl::GL_VERTEX_SHADER);
-                let fs = qgl::glCreateShader(qgl::GL_FRAGMENT_SHADER);
-                let sp = VTX_VS.as_ptr() as *const i8;
-                let fp = VTX_FS.as_ptr() as *const i8;
+        let mut p = VtxProg::default();
+        unsafe {
+            p.name = qgl::glCreateProgram();
+            for (nm, kind, text) in [("vs", qgl::GL_VERTEX_SHADER, VTX_VS.to_string()), ("fs", qgl::GL_FRAGMENT_SHADER, format!("{VTX_HEAD}{fs}"))] {
+                let sh = qgl::glCreateShader(kind);
+                let at = text.as_ptr() as *const i8;
                 // &str is not NUL-terminated: pass the byte length or the
                 // driver keeps reading into the next static's bytes
-                let sl = [VTX_VS.len() as i32];
-                let fl = [VTX_FS.len() as i32];
-                qgl::glShaderSource(vs, 1, &sp as *const *const i8, sl.as_ptr());
-                qgl::glShaderSource(fs, 1, &fp as *const *const i8, fl.as_ptr());
-                qgl::glCompileShader(vs);
-                qgl::glCompileShader(fs);
-                for (nm, sh) in [("vs", vs), ("fs", fs)] {
-                    let mut cs = 0i32;
-                    qgl::glGetShaderiv(sh, 0x8B81u32, &mut cs);
-                    if cs == 0 {
-                        let mut cl = 0i32;
-                        let mut cbuf = [0u8; 2048];
-                        qgl::glGetShaderInfoLog(sh, 2048, &mut cl, cbuf.as_mut_ptr() as *mut i8);
-                        let n = cl.max(0) as usize;
-                        eprintln!(
-                            "vtx: {nm} compile {cs} log {}",
-                            String::from_utf8_lossy(&cbuf[..n.min(2048)])
-                        );
-                    }
+                let len = [text.len() as i32];
+                qgl::glShaderSource(sh, 1, &at as *const *const i8, len.as_ptr());
+                qgl::glCompileShader(sh);
+                let mut cs = 0i32;
+                qgl::glGetShaderiv(sh, 0x8B81u32, &mut cs);
+                if cs == 0 {
+                    let mut cl = 0i32;
+                    let mut cbuf = [0u8; 2048];
+                    qgl::glGetShaderInfoLog(sh, 2048, &mut cl, cbuf.as_mut_ptr() as *mut i8);
+                    eprintln!("vtx: {nm} compile {cs} log {}", String::from_utf8_lossy(&cbuf[..(cl.max(0) as usize).min(2048)]));
                 }
-                self.prog = qgl::glCreateProgram();
-                qgl::glAttachShader(self.prog, vs);
-                qgl::glAttachShader(self.prog, fs);
-                qgl::glLinkProgram(self.prog);
-                let apos = qgl::glGetAttribLocation(self.prog, b"a_pos\0".as_ptr() as *const i8);
-                let names: [&[u8]; 14] = [
-                    b"u_scene\0", b"u_prev\0", b"u_time\0", b"u_sig\0", b"u_sat\0",
-                    b"u_lens\0", b"u_blur\0", b"u_speed\0", b"u_impact\0", b"u_vib\0",
-                    b"u_expo\0", b"u_w\0", b"u_on\0", b"u_p1\0",
-                ];
-                for (i, n) in names.iter().enumerate() {
-                    self.loc[i] = qgl::glGetUniformLocation(self.prog, n.as_ptr() as *const i8);
-                }
-                self.loc[14] = qgl::glGetUniformLocation(self.prog, b"u_p2\0".as_ptr() as *const i8);
-                self.loc[15] = qgl::glGetUniformLocation(self.prog, b"u_speck\0".as_ptr() as *const i8);
-                eprintln!("vtx: loc scene {} prev {} apos {}", self.loc[0], self.loc[1], apos);
-                // fullscreen quad
-                qgl::glGenVertexArrays(1, &mut self.vao);
-                qgl::glBindVertexArray(self.vao);
-                qgl::glGenBuffers(1, &mut self.vbo);
-                qgl::glBindBuffer(qgl::GL_ARRAY_BUFFER, self.vbo);
-                let quad: [f32; 8] = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0];
-                qgl::glBufferData(qgl::GL_ARRAY_BUFFER, 32, quad.as_ptr() as *const qgl::GLvoid, qgl::GL_STATIC_DRAW);
-                qgl::glEnableVertexAttribArray(apos as u32);
-                qgl::glVertexAttribPointer(apos as u32, 2, qgl::GL_FLOAT, 0, 8, std::ptr::null());
-                // two ping-pong textures + one fbo
-                qgl::glGenTextures(2, self.tex.as_mut_ptr());
-                qgl::glGenFramebuffers(1, &mut self.fbo);
-                for i in 0..2 {
-                    qgl::glBindTexture(qgl::GL_TEXTURE_2D, self.tex[i]);
-                    qgl::glTexParameteri(qgl::GL_TEXTURE_2D, qgl::GL_TEXTURE_MIN_FILTER, qgl::GL_LINEAR as i32);
-                    qgl::glTexParameteri(qgl::GL_TEXTURE_2D, qgl::GL_TEXTURE_MAG_FILTER, qgl::GL_LINEAR as i32);
-                    qgl::glTexParameteri(qgl::GL_TEXTURE_2D, qgl::GL_TEXTURE_WRAP_S, qgl::GL_CLAMP_TO_EDGE as i32);
-                    qgl::glTexParameteri(qgl::GL_TEXTURE_2D, qgl::GL_TEXTURE_WRAP_T, qgl::GL_CLAMP_TO_EDGE as i32);
-                    qgl::glTexImage2D(
-                        qgl::GL_TEXTURE_2D, 0, qgl::GL_RGBA as i32, w as i32, h as i32, 0,
-                        qgl::GL_RGBA, qgl::GL_UNSIGNED_BYTE, std::ptr::null(),
-                    );
-                }
-                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, self.fbo);
-                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, self.tex[0], 0);
-                qgl::glClearColor(0.0, 0.0, 0.0, 1.0);
-                qgl::glClear(qgl::GL_COLOR_BUFFER_BIT);
-                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, self.tex[1], 0);
-                qgl::glClear(qgl::GL_COLOR_BUFFER_BIT);
-                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
-                qgl::glBindVertexArray(self.mq_vao);
-                // raw-GL blit program: macroquad's batcher ignores unmanaged
-                // textures, so the ping-pong output goes to the screen
-                // through a shader of our own
-                let bvs = qgl::glCreateShader(qgl::GL_VERTEX_SHADER);
-                let bfs = qgl::glCreateShader(qgl::GL_FRAGMENT_SHADER);
-                let bvp = VTX_VS.as_ptr() as *const i8;
-                let bfs_src: &str =
-                    "#version 100\n#ifdef GL_ES\nprecision highp float;\n#endif\nuniform sampler2D u_t;\nvarying vec2 v_uv;\nvoid main() {\n    gl_FragColor = vec4(texture2D(u_t, v_uv).rgb, 1.0);\n}";
-                let bfpp = bfs_src.as_ptr() as *const i8;
-                let bl1 = [VTX_VS.len() as i32];
-                let bl2 = [bfs_src.len() as i32];
-                qgl::glShaderSource(bvs, 1, &bvp as *const *const i8, bl1.as_ptr());
-                qgl::glShaderSource(bfs, 1, &bfpp as *const *const i8, bl2.as_ptr());
-                qgl::glCompileShader(bvs);
-                qgl::glCompileShader(bfs);
-                let bp = qgl::glCreateProgram();
-                qgl::glAttachShader(bp, bvs);
-                qgl::glAttachShader(bp, bfs);
-                qgl::glLinkProgram(bp);
-                self.blprog = bp;
-                self.blloc = qgl::glGetUniformLocation(bp, b"u_t\0".as_ptr() as *const i8);
+                qgl::glAttachShader(p.name, sh);
+            }
+            qgl::glLinkProgram(p.name);
+            let mut linked = 0i32;
+            qgl::glGetProgramiv(p.name, qgl::GL_LINK_STATUS, &mut linked);
+            if linked == 0 {
+                eprintln!("vtx: a program did not link");
+                miniquad::graphics::SHADERS_FAILED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            let names: [&[u8]; 16] = [
+                b"u_scene\0", b"u_prev\0", b"u_time\0", b"u_sig\0", b"u_sat\0",
+                b"u_lens\0", b"u_blur\0", b"u_speed\0", b"u_impact\0", b"u_vib\0",
+                b"u_expo\0", b"u_w\0", b"u_on\0", b"u_p1\0", b"u_p2\0", b"u_flip\0",
+            ];
+            for (l, n) in p.loc.iter_mut().zip(names) {
+                *l = qgl::glGetUniformLocation(p.name, n.as_ptr() as *const i8);
             }
         }
-        if (self.w, self.h) != (w, h) {
-            unsafe {
-                for i in 0..2 {
-                    qgl::glBindTexture(qgl::GL_TEXTURE_2D, self.tex[i]);
-                    qgl::glTexImage2D(
-                        qgl::GL_TEXTURE_2D, 0, qgl::GL_RGBA as i32, w as i32, h as i32, 0,
-                        qgl::GL_RGBA, qgl::GL_UNSIGNED_BYTE, std::ptr::null(),
-                    );
-                }
-                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, self.fbo);
-                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, self.tex[0], 0);
-                qgl::glClearColor(0.0, 0.0, 0.0, 1.0);
-                qgl::glClear(qgl::GL_COLOR_BUFFER_BIT);
-                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, self.tex[1], 0);
-                qgl::glClear(qgl::GL_COLOR_BUFFER_BIT);
-                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
-            }
-            self.w = w;
-            self.h = h;
-        }
+        p
     }
 
-    /// Run the pass; returns the GL name of the freshly posted frame.
-    /// Draws a ping-pong texture to the screen with a bare shader
-    fn blit(&self, tex: u32) {
+    fn ensure(&mut self) {
         use miniquad::gl as qgl;
-        let (fb_w, fb_h) = self.screen;
+        if self.dots.name != 0 {
+            return;
+        }
+        const GL_VERTEX_ARRAY_BINDING: u32 = 0x85B5;
         unsafe {
+            let mut vao = 0i32;
+            qgl::glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &mut vao);
+            self.mq_vao = vao as u32;
+            self.dots = Self::program(VTX_FS);
+            self.show = Self::program(VTX_SHOW);
+            // fullscreen quad
+            let mut vbo = 0;
+            qgl::glGenBuffers(1, &mut vbo);
+            qgl::glBindBuffer(qgl::GL_ARRAY_BUFFER, vbo);
+            let quad: [f32; 8] = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0];
+            qgl::glBufferData(qgl::GL_ARRAY_BUFFER, 32, quad.as_ptr() as *const qgl::GLvoid, qgl::GL_STATIC_DRAW);
+            for p in [&mut self.dots, &mut self.show] {
+                qgl::glGenVertexArrays(1, &mut p.vao);
+                qgl::glBindVertexArray(p.vao);
+                let at = qgl::glGetAttribLocation(p.name, b"a_pos\0".as_ptr() as *const i8) as u32;
+                qgl::glEnableVertexAttribArray(at);
+                qgl::glVertexAttribPointer(at, 2, qgl::GL_FLOAT, 0, 8, std::ptr::null());
+            }
+            qgl::glGenTextures(2, self.tex.as_mut_ptr());
+            qgl::glGenFramebuffers(2, self.fbo.as_mut_ptr());
+            for (tex, fbo) in self.tex.into_iter().zip(self.fbo) {
+                qgl::glBindTexture(qgl::GL_TEXTURE_2D, tex);
+                for (k, v) in [
+                    (qgl::GL_TEXTURE_MIN_FILTER, qgl::GL_LINEAR),
+                    (qgl::GL_TEXTURE_MAG_FILTER, qgl::GL_LINEAR),
+                    (qgl::GL_TEXTURE_WRAP_S, qgl::GL_CLAMP_TO_EDGE),
+                    (qgl::GL_TEXTURE_WRAP_T, qgl::GL_CLAMP_TO_EDGE),
+                ] {
+                    qgl::glTexParameteri(qgl::GL_TEXTURE_2D, k, v as i32);
+                }
+                qgl::glTexImage2D(
+                    qgl::GL_TEXTURE_2D, 0, qgl::GL_RGBA as i32, VTX_DOTS.0, VTX_DOTS.1, 0,
+                    qgl::GL_RGBA, qgl::GL_UNSIGNED_BYTE, std::ptr::null(),
+                );
+                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, fbo);
+                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, tex, 0);
+                qgl::glClearColor(0.0, 0.0, 0.0, 1.0);
+                qgl::glClear(qgl::GL_COLOR_BUFFER_BIT);
+            }
             qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
-            qgl::glViewport(0, 0, fb_w, fb_h);
-            qgl::glDisable(qgl::GL_DEPTH_TEST);
-            qgl::glDisable(qgl::GL_BLEND);
-            qgl::glUseProgram(self.blprog);
-            qgl::glActiveTexture(qgl::GL_TEXTURE0);
-            qgl::glBindTexture(qgl::GL_TEXTURE_2D, tex);
-            qgl::glUniform1i(self.blloc, 0);
-            qgl::glBindVertexArray(self.vao);
-            qgl::glDrawArrays(qgl::GL_TRIANGLE_STRIP, 0, 4);
             qgl::glBindVertexArray(self.mq_vao);
         }
     }
 
-    fn run(&mut self, scene_gl: u32, p: &VtxParams, u: &[f32; 10]) -> u32 {
+    /// The scene as the goggles show it, on the screen.
+    fn run(&mut self, scene_gl: u32, p: &VtxParams, u: &[f32; 10]) {
         use miniquad::gl as qgl;
-        let out = self.tex[self.cur ^ 1];
+        let [dots, before] = self.tex;
         unsafe {
-            qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, self.fbo);
-            // attach the write target for THIS frame (ping-pong): without
-            // this the fbo keeps sampling-and-writing one texture and the
-            // returned one stays black from frame 2 on
-            qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, out, 0);
-            qgl::glViewport(0, 0, self.w as i32, self.h as i32);
             qgl::glDisable(qgl::GL_DEPTH_TEST);
             qgl::glDisable(qgl::GL_BLEND);
             qgl::glDisable(qgl::GL_CULL_FACE);
-            qgl::glUseProgram(self.prog);
-            qgl::glActiveTexture(qgl::GL_TEXTURE0);
-            qgl::glBindTexture(qgl::GL_TEXTURE_2D, scene_gl);
-            qgl::glUniform1i(self.loc[0], 0);
-            qgl::glActiveTexture(0x84C1u32);
-            qgl::glBindTexture(qgl::GL_TEXTURE_2D, self.tex[self.cur]);
-            qgl::glUniform1i(self.loc[1], 1);
-            for (i, v) in u.iter().enumerate() {
-                qgl::glUniform1f(self.loc[2 + i], *v);
+            // the dots; the screen; and for the next frame what the screen
+            // shows at each dot (upside down, as this effect always had it)
+            for (prog, from, to, (w, h), flip) in [
+                (&self.dots, scene_gl, self.fbo[0], VTX_DOTS, 1.0),
+                (&self.show, dots, 0, self.screen, 1.0),
+                (&self.show, dots, self.fbo[1], VTX_DOTS, -1.0),
+            ] {
+                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, to);
+                qgl::glViewport(0, 0, w, h);
+                qgl::glUseProgram(prog.name);
+                qgl::glBindVertexArray(prog.vao);
+                qgl::glActiveTexture(qgl::GL_TEXTURE0);
+                qgl::glBindTexture(qgl::GL_TEXTURE_2D, from);
+                if from == scene_gl {
+                    qgl::glActiveTexture(0x84C1u32);
+                    qgl::glBindTexture(qgl::GL_TEXTURE_2D, before);
+                } else {
+                    // (never the one that is drawn to)
+                    qgl::glActiveTexture(0x84C1u32);
+                    qgl::glBindTexture(qgl::GL_TEXTURE_2D, 0);
+                }
+                qgl::glUniform1i(prog.loc[0], 0);
+                qgl::glUniform1i(prog.loc[1], 1);
+                for (l, v) in prog.loc[2..12].iter().zip(u) {
+                    qgl::glUniform1f(*l, *v);
+                }
+                qgl::glUniform4f(prog.loc[12], p.on[0], p.on[1], p.on[2], p.on[3]);
+                qgl::glUniform4f(prog.loc[13], p.grain, p.stat, p.interf, p.breakup);
+                qgl::glUniform4f(prog.loc[14], p.chroma, p.wash, p.flick, 0.0);
+                qgl::glUniform1f(prog.loc[15], flip);
+                qgl::glDrawArrays(qgl::GL_TRIANGLE_STRIP, 0, 4);
             }
-            qgl::glUniform4f(self.loc[12], p.on[0], p.on[1], p.on[2], p.on[3]);
-            qgl::glUniform4f(self.loc[13], p.grain, p.stat, p.interf, p.breakup);
-            qgl::glUniform4f(self.loc[14], p.chroma, p.wash, p.flick, 0.0);
-            qgl::glUniform1f(self.loc[15], p.speck);
-            qgl::glBindVertexArray(self.vao);
-            qgl::glDrawArrays(qgl::GL_TRIANGLE_STRIP, 0, 4);
             qgl::glBindVertexArray(self.mq_vao);
             qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
-            let (fb_w, fb_h) = self.screen;
-            qgl::glViewport(0, 0, fb_w, fb_h);
+            qgl::glViewport(0, 0, self.screen.0, self.screen.1);
         }
-        self.cur ^= 1;
-        out
     }
 }
 
@@ -8379,24 +8382,24 @@ fn build_flocks(gates: &[Gate], kind: WorldKind, ground: impl Fn(f32, f32) -> f3
     }).collect()
 }
 
-/// Draw one bird: dark body and two wings flapping with speed (folded
-/// when perched), facing along its velocity
-fn draw_bird(b: &Bird, t: f32, k: f32) {
+/// One bird: dark body and two wings flapping with speed (folded when
+/// perched), facing along its velocity. Added to `to`: all are one draw call.
+fn add_bird(b: &Bird, t: f32, k: f32, to: &mut (Vec<Vertex>, Vec<u16>)) {
     let sp = b.v.length();
     let yaw = if sp > 0.3 { (-b.v.x).atan2(-b.v.z) } else { k };
     let flap = if sp > 0.8 { (t * (9.0 + sp * 0.4) + k * 2.1).sin() * 0.7 } else { -1.2 };
     let body = Color::new(0.10, 0.09, 0.09, 1.0);
     // crow-sized (about 1 m span) so a flock reads at a distance
     let m = Mat4::from_translation(b.p) * Mat4::from_rotation_y(yaw) * Mat4::from_scale(Vec3::splat(1.5));
-    unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
-    draw_cube(Vec3::ZERO, Vec3::new(0.10, 0.09, 0.32), None, body);
+    let mut cube = |m: Mat4, size: Vec3| {
+        let base = to.0.len() as u16;
+        to.0.extend(cube_vertices(Vec3::ZERO, size, body).map(|v| Vertex { position: m.transform_point3(v.position), ..v }));
+        to.1.extend(CUBE_INDICES.map(|i| base + i));
+    };
+    cube(m, Vec3::new(0.10, 0.09, 0.32));
     for s in [-1.0f32, 1.0] {
-        let w = Mat4::from_rotation_z(s * flap) * Mat4::from_translation(Vec3::new(s * 0.2, 0.0, 0.0));
-        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m * w);
-        draw_cube(Vec3::ZERO, Vec3::new(0.34, 0.015, 0.16), None, body);
-        unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+        cube(m * Mat4::from_rotation_z(s * flap) * Mat4::from_translation(Vec3::new(s * 0.2, 0.0, 0.0)), Vec3::new(0.34, 0.015, 0.16));
     }
-    unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
 }
 
 /// Floor below the posts of the gates. It takes a ray through all that is
@@ -10112,9 +10115,9 @@ struct Looks {
 }
 
 impl Looks {
-    fn load(noise: &Texture2D, lit: bool) -> Looks {
+    fn load(noise: &Texture2D, fog: Option<Material>, lit: bool) -> Looks {
         Looks {
-            fog: load_fog_material(noise, Fog::Things, lit),
+            fog,
             wall: load_fog_material(noise, Fog::Wall, lit),
             ground: load_fog_material(noise, Fog::Ground, lit),
             water: nature::load_water_material(noise, lit),
@@ -10127,6 +10130,33 @@ impl Looks {
     fn all(&self) -> impl Iterator<Item = &Material> {
         [&self.fog, &self.wall, &self.ground, &self.water, &self.sky, &self.foliage, &self.glare].into_iter().flatten()
     }
+
+    /// Has the driver finish all of them now: many wait with that until
+    /// something is drawn, and then the first look at the sun or at water
+    /// stood still for 40 ms. Nothing of it is seen.
+    fn warm(&self) {
+        set_camera(&Camera3D::default());
+        for m in self.all() {
+            gl_use_material(m);
+            draw_mesh(&Mesh { vertices: vec![Vertex::new2(Vec3::ZERO, Vec2::ZERO, WHITE); 3], indices: vec![0, 1, 2], texture: None });
+        }
+        gl_use_default_material();
+        set_default_camera();
+    }
+}
+
+/// For `shaders::check`.
+#[cfg(not(target_arch = "wasm32"))]
+fn check_looks(noise: &Texture2D, lit: bool) {
+    Looks::load(noise, load_fog_material(noise, Fog::Things, lit), lit);
+    for ground in [false, true] {
+        load_fog_material(noise, Fog::Arena { ground }, lit);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn check_video() {
+    unsafe { get_internal_gl() }.quad_context.run_gl(Box::new(|_| VtxFx::default().ensure()));
 }
 
 const DEPTH_FS: &str = "#version 100\nvoid main() { gl_FragColor = vec4(1.0); }";
@@ -10367,12 +10397,12 @@ fn build_sky(cam: Vec3, pal: &Palette) -> Mesh {
         (60.0, mix(pal.sky, zen, 0.6)),
         (90.0, c(zen)),
     ];
+    let round: [(f32, f32); SEG + 1] = std::array::from_fn(|k| k as f32 / SEG as f32 * std::f32::consts::TAU).map(|a: f32| (a.cos(), a.sin()));
     let mut vs = Vec::with_capacity(rings.len() * (SEG + 1));
     for (el, col) in rings {
         let (se, ce) = el.to_radians().sin_cos();
-        for k in 0..=SEG {
-            let a = k as f32 / SEG as f32 * std::f32::consts::TAU;
-            vs.push(Vertex::new2(cam + Vec3::new(a.cos() * ce, se, a.sin() * ce) * R, vec2(0.5, 0.5), col));
+        for (c, s) in round {
+            vs.push(Vertex::new2(cam + Vec3::new(c * ce, se, s * ce) * R, vec2(0.5, 0.5), col));
         }
     }
     let mut is = Vec::new();
@@ -10382,7 +10412,8 @@ fn build_sky(cam: Vec3, pal: &Palette) -> Mesh {
             let b = a + 1;
             let c2 = a + (SEG + 1) as u16;
             let d = c2 + 1;
-            is.extend_from_slice(&[a, c2, b, b, c2, d, a, b, c2, b, d, c2]);
+            // (once: no side of it is left out, a second one would be painted over the first)
+            is.extend_from_slice(&[a, c2, b, b, c2, d]);
         }
     }
     Mesh { vertices: vs, indices: is, texture: None }
@@ -10651,12 +10682,6 @@ fn puff_image() -> Image {
         }
     }
     img
-}
-
-fn make_puff_texture() -> Texture2D {
-    let t = Texture2D::from_image(&puff_image());
-    t.set_trilinear_mipmaps();
-    t
 }
 
 fn make_cloud_texture(soft: bool) -> Texture2D {
@@ -12381,10 +12406,16 @@ async fn main() {
     gamepad_thread();
     pointer::begin();
     let foliage_img = later(nature::atlas_image);
-    let [end_tex, big_tex, cliff_tex] = ["assets/end_gate.png", "assets/big_gate.png", "assets/cliff_wall.png"].map(texture_later);
+    let [end_tex, big_tex] = ["assets/end_gate.png", "assets/big_gate.png"].map(texture_later);
+    #[cfg(not(target_arch = "wasm32"))]
+    let cliff_tex = texture_later(CLIFF);
+    // the biggest picture of all, and few maps have it: `cliffs_there`
+    #[cfg(target_arch = "wasm32")]
+    let (cliff_tex, mut cliffs_there) = (|| Texture2D::from_image(&Image::gen_image_color(1, 1, GRAY)), false);
     let music = later(|| std::fs::read("assets/audio/music_menu.wav").unwrap_or_else(|_| make_music()));
     let rain = later(make_rain);
     let wall_tex = facade::Surfaces::load();
+    let (puff_img, range_img, booms) = (later(puff_image), later(backdrop::detail_image), later(boom::sounds));
     let ambience = [
         AmbFamily::Rural,
         AmbFamily::City,
@@ -12397,10 +12428,11 @@ async fn main() {
     .map(|fam| later(move || make_amb(fam)));
     let (end_tex, big_tex, cliff_tex) = (end_tex(), big_tex(), cliff_tex());
     // soft cloud puffs for the drifting billboard layer (issue #80)
-    let puff_tex = make_puff_texture();
-    let cloud_tex = make_cloud_texture(false);
-    let mut soft_cloud_tex: Option<Texture2D> = None;
-    let range_tex = Texture2D::from_image(&backdrop::detail_image());
+    let puff_tex = Texture2D::from_image(&puff_img());
+    puff_tex.set_trilinear_mipmaps();
+    // hard and soft ones, each when it is first seen
+    let mut cloud_tex: [Option<Texture2D>; 2] = [None, None];
+    let range_tex = Texture2D::from_image(&range_img());
     range_tex.set_trilinear_mipmaps();
     set_repeat(&range_tex);
     let foliage_tex = Texture2D::from_image(&foliage_img());
@@ -12416,7 +12448,9 @@ async fn main() {
     let shaft_mat = load_shaft_material();
     // world material with distance fog (issue #15), atmospheric sky shader, and wind-swaying foliage shader
     let noise_tex = noise_texture();
-    let old_looks = Looks::load(&noise_tex, false);
+    // (the gates have the first one in every light; the others are for LIGHTING OFF)
+    let old_fog = load_fog_material(&noise_tex, Fog::Things, false);
+    let mut old_looks: Option<Looks> = None;
     let mut lit_looks: Option<Looks> = None;
     // things and ground of an arena, for the light they were made for
     let mut arena_looks: Option<(bool, [Option<Material>; 2])> = None;
@@ -12427,6 +12461,14 @@ async fn main() {
     let mut place_field = places::Field::default();
     let block_clouds = [const { std::cell::OnceCell::new() }; 2];
     let shadow_mat = nature::load_shadow_material();
+    #[cfg(not(target_arch = "wasm32"))]
+    if hook::var_os("BOSCO_SHADER_CHECK").is_some() {
+        shaders::check(&noise_tex).await;
+    }
+    // dev hook: is what the drawing library believes of the driver true?
+    if hook::var_os("BOSCO_GL_CHECK").is_some() {
+        miniquad::graphics::CACHE_CHECK.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let look_sun = hook::var("BOSCO_LOOKSUN").is_ok();
     let mut wash = downwash::Downwash::new(&puff_tex);
     let cam_hook = hook::var("BOSCO_CAM").ok();
@@ -12597,7 +12639,9 @@ async fn main() {
     let rscale_env: Option<usize> = hook::var("BOSCO_RSCALE").ok().and_then(|v| v.parse().ok());
     let mut set_rt = od.rt;
     let mut set_rt_auto = true;
-    let mut watch = light::Watch::default();
+    // what the player had before the watch lowered it
+    let mut own_light = [0usize; 2];
+    let (mut watch, mut meter) = (light::Watch::default(), meter::Meter::default());
     // what it lowered, and how long to say so
     let mut slow_note = (String::new(), 0.0f32);
     let mut bench = std::env::args().any(|a| a == "--benchmark").then(light::Bench::new).filter(|_| light::ON);
@@ -12684,7 +12728,7 @@ async fn main() {
             net::NetClient::solo(v.get(2).unwrap_or(&""), bots, level as u8, &mp_profile.name, craft)
         });
     }
-    let mut explosions = boom::Fx::load().await;
+    let mut explosions = boom::Fx::load(booms()).await;
     let mut cockpit = alarms::Alarms::load().await;
     let mut blast_cam: Option<BlastCam> = None;
     let mut chase_yaw = 0.0f32;
@@ -12723,6 +12767,7 @@ async fn main() {
         set_rscale = o.rscale.min(RENDER_SCALES.len() - 1);
         set_rt = o.rt.min(RT_QUALITY_NAMES.len() - 1);
         set_rt_auto = o.rt_auto.unwrap_or(o.rt == default_rt());
+        own_light = [o.own_light[0].min(RT_QUALITY_NAMES.len() - 1), o.own_light[1].min(RENDER_SCALES.len() - 1)];
         set_gfx = o.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
         look::set_quality(set_gfx);
         set_foliage = o.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
@@ -12812,6 +12857,7 @@ async fn main() {
                 rscale: set_rscale,
                 rt: set_rt,
                 rt_auto: Some(set_rt_auto),
+                own_light,
                 gfx_preset: set_gfx,
                 foliage_q: set_foliage,
                 grass_q: set_grass,
@@ -12854,7 +12900,7 @@ async fn main() {
             (set_vol_wind, set_vol_crash, set_alarms, set_vol_alarms) = (o.vol_wind, o.vol_crash, o.alarms, o.vol_alarms);
             (set_vtx, set_vtx_preset, set_vtx_intensity, set_goggle, set_dyn_fov) = (o.vtx, o.vtx_preset as usize, o.vtx_intensity, o.goggle, o.dyn_fov);
             (set_tod, set_night) = (o.time_of_day, o.time_of_day == 5);
-            (set_gfx, set_rscale, set_rt, set_rt_auto) = (o.gfx_preset, o.rscale, o.rt, o.rt_auto == Some(true));
+            (set_gfx, set_rscale, set_rt, set_rt_auto, own_light) = (o.gfx_preset, o.rscale, o.rt, o.rt_auto == Some(true), o.own_light);
             (set_foliage, set_grass, set_water, set_post, set_vdist) = (o.foliage_q, o.grass_q, o.water_q, o.post_fx, o.view_dist);
             (set_fps, set_vsync, set_replay, set_update_check) = (o.fps_cap, o.vsync, o.replay_buf, o.update_check);
             (set_prop_dmg, set_after_crash, set_crash_replay, set_batt_sim) = (o.prop_dmg, o.after_crash, o.crash_replay, o.batt_sim);
@@ -15044,6 +15090,19 @@ async fn main() {
                     }
                     race_mode = if f.race() { 0 } else { 1 };
                 }
+                if set_rt_auto && bench.is_none() && light::ON {
+                    let map = &own.as_ref().unwrap_or(&worlds[sel_world]).world;
+                    let free = race_mode == 1 && mp_client.is_none();
+                    let up = watch.begin(map, free) && recorder.time().is_none();
+                    if let Some(to) = light::step_up((set_rt, set_rscale), own_light).filter(|_| up) {
+                        slow_note = (if to.0 > set_rt { format!("FAST ENOUGH: LIGHTING BACK TO {}", RT_QUALITY_NAMES[to.0]) } else { format!("FAST ENOUGH: RENDER SCALE BACK TO {:.2}x", RENDER_SCALES[to.1]) }, 5.0);
+                        (set_rt, set_rscale) = to;
+                        watch.raised(map);
+                        // (its materials are made with the map)
+                        look::set_light(light::level(set_rt) > 0);
+                        save_now!();
+                    }
+                }
                 set_night = set_tod == 5;
                 let w = own.as_ref().unwrap_or(&worlds[sel_world]);
                 let cl = course_list(w);
@@ -17089,7 +17148,10 @@ async fn main() {
                     WIND_PRESET_MULT[wind_preset],
                     SUN.with(|s| s.get()),
                     backdrop::cloud_tint(&cur_pal),
-                    if light::ON && light::level(set_rt) > 0 { soft_cloud_tex.get_or_insert_with(|| make_cloud_texture(true)) } else { &cloud_tex },
+                    {
+                        let soft = light::ON && light::level(set_rt) > 0;
+                        cloud_tex[soft as usize].get_or_insert_with(|| make_cloud_texture(soft))
+                    },
                     &frustum,
                 ));
             }
@@ -17163,26 +17225,41 @@ async fn main() {
             if b.frame(calls, std::mem::take(&mut bench_shadows), lit.loading() || countdown > 0.0, &cur_pal.world, &set) {
                 std::process::exit(0);
             }
-        } else if set_rt_auto && !menu && !paused && !photo && cam_hook.is_none() && watch.slow(get_frame_time(), light::level(set_rt) + (set_rscale == 1) as usize, pace.most(FPS_CAPS[set_fps])) {
-            // fewer dots only when there is no light left to save on
-            if light::level(set_rt) > 0 {
-                set_rt -= 1;
-                slow_note.0 = format!("SLOW: LIGHTING NOW {}  -  OPTIONS > PICTURE", RT_QUALITY_NAMES[set_rt]);
+        } else if set_rt_auto && light::ON {
+            if menu || paused || photo || cam_hook.is_some() {
+                watch.rest();
             } else {
-                set_rscale = 0;
-                slow_note.0 = format!("SLOW: RENDER SCALE NOW {:.2}x  -  OPTIONS, VIDEO", RENDER_SCALES[set_rscale]);
+                let racing = (race_mode != 1 || mp_client.is_some()) && countdown <= 0.0 && !drone.finished;
+                let flown = light::Flown {
+                    dt: get_frame_time(),
+                    // (only who may get something back is asked how hard it works)
+                    work: light::step_up((set_rt, set_rscale), own_light).and_then(|_| meter.work()),
+                    level: light::level(set_rt) + (set_rscale == 1) as usize,
+                    cap: pace.most(FPS_CAPS[set_fps]),
+                    map: &cur_pal.world,
+                    busy: racing || recorder.time().is_some(),
+                };
+                if watch.frame(&flown) {
+                    let to = light::step_down((set_rt, set_rscale), &mut own_light);
+                    slow_note.0 = if to.0 < set_rt { format!("SLOW: LIGHTING NOW {}  -  OPTIONS > PICTURE", RT_QUALITY_NAMES[to.0]) } else { format!("SLOW: RENDER SCALE NOW {:.2}x  -  OPTIONS, VIDEO", RENDER_SCALES[to.1]) };
+                    (set_rt, set_rscale) = to;
+                    slow_note.1 = 5.0;
+                    save_now!();
+                }
             }
-            slow_note.1 = 5.0;
-            save_now!();
         }
         if light::FULL.swap(false, std::sync::atomic::Ordering::Relaxed) && set_rt > 1 && bench.is_none() {
             eprintln!("light: no memory left on the card, one step down");
             set_rt -= 1;
+            // (and it does not come back)
+            own_light[0] = own_light[0].min(set_rt);
             save_now!();
         }
         let mut lights = light::level(set_rt);
         if lights > 0 && lit_looks.is_none() {
-            lit_looks = Some(Looks::load(&noise_tex, true));
+            let looks = Looks::load(&noise_tex, load_fog_material(&noise_tex, Fog::Things, true), true);
+            looks.warm();
+            lit_looks = Some(looks);
             voxel::light_up(&mut blocks);
         }
         if lit_looks.as_ref().is_some_and(|l| l.all().count() < 7) {
@@ -17193,6 +17270,15 @@ async fn main() {
         let okey: ObstacleKey = (obstacle_gen, cur_pal.sun, cur_pal.cliff, cur_pal.snow);
         if obstacle_mesh.as_ref().is_none_or(|m| m.key != okey) {
             obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey, &wall_tex));
+        }
+        #[cfg(target_arch = "wasm32")]
+        if !cliffs_there && (needs_cliffs(&cur_pal.world) && terrain.h.len() > 9 || obstacles.iter().any(|o| o.sp == Species::Boulder)) && platform::fetched(CLIFF) {
+            cliffs_there = true;
+            if let Some(img) = std::fs::read(CLIFF).ok().and_then(|b| Image::from_file_with_format(&b, None).ok()) {
+                let gl = unsafe { get_internal_gl() }.quad_context;
+                gl.texture_resize(cliff_tex.raw_miniquad_id(), img.width as u32, img.height as u32, Some(&img.bytes));
+                cliff_tex.set_trilinear_mipmaps();
+            }
         }
         if scatter.as_ref().is_none_or(|m| !m.is_for(obstacle_gen, set_foliage, &cur_pal)) {
             scatter = Some(nature::ScatterMesh::new(
@@ -17296,8 +17382,11 @@ async fn main() {
                 }
             }
         }
-        let gate_mat = &old_looks.fog;
-        let looks = if lit.active() { lit_looks.as_ref().unwrap_or(&old_looks) } else { &old_looks };
+        let gate_mat = &old_fog;
+        let looks = match &lit_looks {
+            Some(l) if lit.active() => l,
+            _ => old_looks.get_or_insert_with(|| Looks::load(&noise_tex, old_fog.clone(), false)),
+        };
         let (fog_mat, wall_mat, ground_mat, water_mat, sky_mat, foliage_mat) = (&looks.fog, &looks.wall, &looks.ground, &looks.water, &looks.sky, &looks.foliage);
         let of_arena = games.site().is_some().then_some(lit.active());
         if arena_looks.as_ref().map(|l| l.0) != of_arena {
@@ -17347,7 +17436,7 @@ async fn main() {
         }
         let terrain_tag = 1.0 / ground_tile_m(&cur_pal.world).max(1.0);
         let (boom_at, boom_col) = explosions.light(cam.position, set_night, boom::prefs().soft);
-        for (m, tag) in [(old_looks.fog.as_ref(), 0.0), (fog_mat.as_ref(), 0.0), (wall_mat.as_ref(), 0.0), (*ground_mat, terrain_tag), (arena_mat, games.site().map_or(0.0, |s| s.at.at[1]))] {
+        for (m, tag) in [(old_fog.as_ref(), 0.0), (fog_mat.as_ref(), 0.0), (wall_mat.as_ref(), 0.0), (*ground_mat, terrain_tag), (arena_mat, games.site().map_or(0.0, |s| s.at.at[1]))] {
             let Some(m) = m else { continue };
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", haze);
@@ -17706,15 +17795,19 @@ async fn main() {
             }
             let t = pic_clock as f32;
             let dt = get_frame_time().min(0.05);
+            let mut shown = Default::default();
             for (k, f) in flocks.iter_mut().enumerate() {
                 if !paused && !photo {
                     f.step(drone.pos, t, dt, |x, z| terrain.height(x, z).max(0.0));
                 }
                 for (i, b) in f.birds.iter().enumerate() {
                     if b.p.distance(cam.position) < 300.0 && frustum.sees(b.p, 0.5) {
-                        draw_bird(b, t, k as f32 * 3.1 + i as f32);
+                        add_bird(b, t, k as f32 * 3.1 + i as f32, &mut shown);
                     }
                 }
+            }
+            if !shown.0.is_empty() {
+                draw_triangles(&shown.0, &shown.1, None);
             }
         }
         // splash droplets (issue #183): fall under gravity and fade
@@ -18283,8 +18376,8 @@ async fn main() {
         // deferred 2D HUD/overlay quads so macroquad's 2D batcher never
         // overwrites the VTX blit with an unfiltered rt.texture draw ----
         if set_vtx && !menu && !shelf.building() && picker.is_none() {
-            if let Some((rt, w, h)) = scene_rt.as_ref() {
-                let (w, h) = (*w, *h);
+            if let Some((rt, w, _)) = scene_rt.as_ref() {
+                let w = *w;
                 let scene_id = rt.texture.raw_miniquad_id();
                 let gt = pic_clock as f32;
                 let sig_origin = spawn::pilot(&terrain).0;
@@ -18321,9 +18414,8 @@ async fn main() {
                     let scene_gl = ctx.texture_gl_name(scene_id);
                     let mut saved_bind = 0i32;
                     unsafe { qgl::glGetIntegerv(0x8069u32, &mut saved_bind) };
-                    fx.ensure(w, h);
-                    let out = fx.run(scene_gl, &par, &u);
-                    fx.blit(out);
+                    fx.ensure();
+                    fx.run(scene_gl, &par, &u);
                     unsafe {
                         qgl::glActiveTexture(qgl::GL_TEXTURE0);
                         qgl::glBindTexture(qgl::GL_TEXTURE_2D, saved_bind as u32);
@@ -20000,11 +20092,21 @@ async fn main() {
             }
         }
         let unseen = pace.unseen(online, since_last);
-        pace.frame(set_vsync && !unseen, menu);
+        let ui = menu || paused || cal_phase > 0;
+        pace.frame(set_vsync && !unseen, ui);
         #[cfg(not(target_arch = "wasm32"))]
-        let cap = pace.cap(FPS_CAPS[set_fps]);
-        #[cfg(not(target_arch = "wasm32"))]
-        let rest = pace.rest(std::time::Instant::now(), cap, set_vsync);
+        let rest = {
+            let recorded = tour.is_some() || recorder.time().is_some() || set_replay != 0;
+            let still = pace::Pace::still(ui, online, recorded, miniquad::window::minimized());
+            let now = std::time::Instant::now();
+            let rest = pace.rest(now, pace.cap(FPS_CAPS[set_fps], still), set_vsync);
+            if still.is_some() {
+                miniquad::pace::rest_until(now + rest);
+                std::time::Duration::ZERO
+            } else {
+                rest
+            }
+        };
         // (sleeping in a browser means the first refresh after that time)
         #[cfg(target_arch = "wasm32")]
         let rest = match FPS_CAPS[set_fps] {
@@ -20017,7 +20119,7 @@ async fn main() {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(t) = &mut tour {
             let built = block_field.built();
-            t.frame(&cur_pal.world, obstacles.len(), lit.loading() || built != tour_built);
+            t.frame(&cur_pal.world, obstacles.len(), lit.loading() || look::growing() || built != tour_built);
             tour_built = built;
         }
         if first_frames > 0 && phase::on() {
@@ -23721,7 +23823,7 @@ mod realism_collision_rt_tests {
         let zero = vtx_params_scaled(1, 0.0);
         assert_eq!(zero.grain, 0.0);
         assert!((zero.sat - 1.0).abs() < 1e-6);
-        assert!(VTX_FS.contains("rf_ghost") && VTX_FS.contains("chroma_bleed") && VTX_FS.contains("rb_col"));
+        assert!(VTX_SHOW.contains("tear") && VTX_FS.contains("rf_ghost") && VTX_FS.contains("chroma_bleed") && VTX_FS.contains("rb_col"));
         assert!(!VTX_FS.contains(".max(") && !VTX_FS.contains(".min("), "GLSL must use max(a,b)/min(a,b)");
 
         // OSD layout defaults balance both left and right screen edges & migrate cleanly

@@ -580,6 +580,7 @@ where
                 glx.swap_buffers(display.display, glx_window);
             }
             (display.libx11.XFlush)(display.display);
+            crate::pace::shown();
         }
     }
 
@@ -713,6 +714,7 @@ where
                 swap(egl_display, egl_surface);
             }
             (display.libx11.XFlush)(display.display);
+            crate::pace::shown();
         }
     }
 

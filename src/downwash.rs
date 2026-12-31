@@ -439,6 +439,12 @@ void main() {
         .ok()
 }
 
+/// For `shaders::check`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn check() {
+    load();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

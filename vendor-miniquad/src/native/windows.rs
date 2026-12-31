@@ -1288,6 +1288,7 @@ where
                 display.event_handler.as_mut().unwrap().draw();
 
                 SwapBuffers(display.dc);
+                crate::pace::shown();
             }
             if crate::native_display().lock().unwrap().quit_requested {
                 PostMessageW(display.wnd, WM_CLOSE, 0, 0);

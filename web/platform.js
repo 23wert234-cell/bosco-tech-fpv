@@ -658,6 +658,23 @@ function unpack(b) {
     }
 }
 
+// the full aircraft: the one in use comes with the game, the others behind it
+async function craft_file(path) {
+    const f = assets.files[path];
+    if (f && !files.has(path)) files.set(path, await download(f[0], f[1], () => { }));
+}
+function my_craft() {
+    const [first, ...all] = assets.craft;
+    try {
+        return all[JSON.parse(store.getItem(SAVE + "options.json")).drone_class] || all[first];
+    } catch (e) {
+        return all[first];
+    }
+}
+up.then(async () => {
+    for (const path of assets.craft.slice(1)) await craft_file(path).catch(e => console.warn(e));
+});
+
 async function start() {
     if (!window.WebGL2RenderingContext || !document.createElement("canvas").getContext("webgl2")) {
         return fail("This browser cannot run the game", "WebGL2 is missing. Use a current Chrome, Edge, Firefox or Safari and make sure hardware acceleration is on.");
@@ -691,7 +708,9 @@ async function start() {
             return /wasm/.test(r.headers.get("content-type")) ? WebAssembly.compileStreaming(r) : WebAssembly.compile(await r.arrayBuffer());
         })();
         const pack = gunzip_pack(assets.boot[0], assets.boot[1], k => show(1, k)).then(unpack);
-        const [module] = await Promise.all([code, pack]);
+        // (without it the game asks for it itself)
+        const craft = craft_file(my_craft()).catch(e => console.warn(e));
+        const [module] = await Promise.all([code, pack, craft]);
         $("status").textContent = "Building the first world";
         $("detail").textContent = "";
         // let the page paint that before the game takes the thread

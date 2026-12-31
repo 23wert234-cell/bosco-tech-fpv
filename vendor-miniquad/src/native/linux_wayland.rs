@@ -1326,6 +1326,7 @@ where
                 event_handler.update();
                 event_handler.draw();
                 (libegl.eglSwapBuffers)(egl_display, egl_surface);
+                crate::pace::shown();
             }
         }
     }

@@ -120,7 +120,7 @@ def main():
     if code != 0 or k != len(stops):
         bad.append(f'ended with {code} after {k} of {len(stops)} stops, at {stops[min(k, len(stops) - 1)]} after {stops[k - 1] if k else "the start"}')
         bad += [l[:200] for l in log.splitlines() if 'panicked at' in l and 'alsa' not in l][:3]
-    bad += sorted(set(l for l in log.splitlines() if re.search(r'tour:.*(GL ERR|GL err|UNFINISHED|no picture)|no memory left', l)))[:20]
+    bad += sorted(set(l for l in log.splitlines() if re.search(r'tour:.*(GL ERR|GL err|SHADER|UNFINISHED|no picture)|no memory left', l)))[:20]
     # the same map with the same settings has to look the same
     first, world, worst = {}, None, []
     for i, s in enumerate(stops[:k]):

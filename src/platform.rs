@@ -322,7 +322,9 @@ pub fn file_came() -> Option<(String, Vec<u8>)> {
 pub async fn fetch_world(world: &str) {
     // an arena needs what it borrows from a map, and perhaps its track
     let arena = super::minigames::arena::files(world);
-    let (world, more) = arena.unwrap_or((world, Vec::new()));
+    let rocks = arena.is_some() || super::needs_cliffs(world) || world == super::places::PETRA;
+    let (world, mut more) = arena.unwrap_or((world, Vec::new()));
+    more.extend(rocks.then(|| super::CLIFF.to_string()));
     let mut files: Vec<String> = super::GROUND_TEX.iter().filter(|(w, _)| *w == world).map(|(_, p)| p.to_string()).collect();
     if let Some((name, style)) = super::places::modern(world) {
         // (a map of the player's has no files of its own)

@@ -1,5 +1,6 @@
 //! Where the time of a frame goes: graphics card, game, handing over to the
-//! driver. Only for `--benchmark`, see `Bench` in light.rs.
+//! driver. For `--benchmark`, see `Bench` in light.rs, and for AUTO when it has
+//! lowered something, see `Watch` there.
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -21,9 +22,23 @@ pub struct Frame {
 
 /// Processor time of this thread so far, in milliseconds; waiting is not in it.
 fn spent() -> Option<f64> {
-    // the first number is nanoseconds
-    let s = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
-    s.split(' ').next()?.parse::<f64>().ok().map(|ns| ns / 1e6)
+    // (/proc/thread-self/schedstat is only right to a millisecond)
+    clock(3).map(|s| s * 1000.0)
+}
+
+/// One of the clocks of the system, in seconds.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+fn clock(which: i32) -> Option<f64> {
+    unsafe extern "C" {
+        fn clock_gettime(which: i32, to: *mut [i64; 2]) -> i32;
+    }
+    let mut t = [0; 2];
+    (unsafe { clock_gettime(which, &mut t) } == 0).then(|| t[0] as f64 + t[1] as f64 / 1e9)
+}
+
+#[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+fn clock(_: i32) -> Option<f64> {
+    None
 }
 
 /// Questions to the card on their way: the answer comes some frames later,
@@ -47,6 +62,8 @@ pub struct Meter {
     from: usize,
     at: Option<Instant>,
     spent: Option<f64>,
+    /// what was said last of the card and of the drawing
+    last: (Option<f32>, Option<f32>),
     there: Arc<Mutex<There>>,
 }
 
@@ -66,6 +83,16 @@ impl Meter {
         let (n, there) = (self.n, self.there.clone());
         unsafe { macroquad::prelude::get_internal_gl() }.quad_context.run_gl(Box::new(move |_| there.lock().unwrap().turn(n)));
         f
+    }
+
+    /// Like `next`, but only the time of whoever worked longest, as far as it is
+    /// known by now. None if the card does not tell: then nobody knows.
+    pub fn work(&mut self) -> Option<f32> {
+        let game = self.next().game.unwrap_or(0.0);
+        for (_, card, draw) in self.there.lock().unwrap().said.drain(..) {
+            self.last = (card.or(self.last.0), draw.or(self.last.1));
+        }
+        Some(self.last.0?.max(self.last.1.unwrap_or(0.0)).max(game))
     }
 
     /// The next frame is the first that counts.
