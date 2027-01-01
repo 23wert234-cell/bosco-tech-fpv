@@ -1109,10 +1109,9 @@ impl Bot {
         };
         self.trim = (self.trim + (vy - vel.y).clamp(-2.0, 2.0) * 0.04 * dt).clamp(-0.12, 0.12);
         let w = self.turn_to(q, dt);
-        let volts = (self.d.pack_v / 22.2).max(0.5);
+        let volts = (self.d.pack_v / spec.rated_v).max(0.5);
         let rpm = (thrust.max(0.0) * spec.mass / spec.max_thrust).sqrt() / volts;
-        let idle = RPM_IDLE / RPM_FULL;
-        let thr = ((rpm - idle) / (1.0 - idle) + self.trim).clamp(0.0, 1.0);
+        let thr = power::stick(power::above_idle(rpm) + self.trim);
         [w.x / RATE_PITCH, -w.z / RATE_ROLL, w.y / RATE_YAW, thr].map(|s| s.clamp(-1.0, 1.0))
     }
 

@@ -687,14 +687,18 @@ fn limits_leave_room_for_every_aircraft() {
         for (frame, batt, prop) in [(3, 0, 1), (0, 1, 0)] {
             let build = DroneBuild { frame_style: frame, batt_spec: batt, prop_style: prop, motor_kv: 2, cam_mount: 2, ..DroneBuild::default() };
             let spec = effective_drone_spec(DRONE_SPECS[class], wing::build_for(class, build));
-            for tilt in (0..=180).step_by(10) {
+            // a fresh pack, and one that isn't simulated (never sags)
+            for (tilt, steady) in (0..=180).step_by(10).flat_map(|t| [(t, false), (t, true)]) {
                 let mut d = Drone::new();
-                (d.class, d.on_pad, d.pos) = (class, false, Vec3::Y * 100.0);
+                (d.class, d.on_pad, d.pos, d.steady) = (class, false, Vec3::Y * 100.0, steady);
                 d.wing.phase = wing::Phase::Air;
                 let rot = orient(0.0, -(tilt as f32).to_radians(), 0.0);
                 d.vel = rot * Vec3::NEG_Z * if is_wing(class) { 20.0 } else { 0.0 };
                 for _ in 0..1500 {
-                    (d.rot, d.soc, d.pack_v) = (rot, 1.0, 25.2);
+                    (d.rot, d.soc) = (rot, 1.0);
+                    if is_wing(class) {
+                        d.pack_v = 25.2;
+                    }
                     d.gust = Vec3::new(3.0, 0.0, -3.0);
                     // (below the ceiling)
                     d.pos.y = 100.0;

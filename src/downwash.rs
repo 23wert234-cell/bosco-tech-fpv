@@ -114,7 +114,7 @@ fn foot(s: &Source, sc: &Scene) -> Option<Foot> {
         return None;
     }
     let spec = &DRONE_SPECS[s.class];
-    let force = spec.max_thrust * s.rpm * s.rpm;
+    let force = spec.max_thrust * (s.rpm * NOMINAL_V / spec.rated_v).powi(2);
     let far = aero::wash_speed(force, spec.vis_scale, 7.0);
     let (y, ..) = sc.below(s.pos);
     // too high up for this thrust
@@ -456,7 +456,7 @@ mod tests {
     }
     fn hovering(class: usize, y: f32) -> Source {
         let spec = &DRONE_SPECS[class];
-        Source { pos: Vec3::new(300.0, y, 300.0), up: Vec3::Y, vel: Vec3::ZERO, class, rpm: (spec.mass * G / spec.max_thrust).sqrt() }
+        Source { pos: Vec3::new(300.0, y, 300.0), up: Vec3::Y, vel: Vec3::ZERO, class, rpm: (spec.mass * G / spec.max_thrust).sqrt() * spec.rated_v / NOMINAL_V }
     }
     fn force(s: Source, sc: &Scene) -> f32 {
         foot(&s, sc).map_or(0.0, |f| f.force)

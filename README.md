@@ -1217,7 +1217,7 @@ From the first days of the game, newest first. Much has changed since; what came
 
 ## Round 40: tired pack + battery OSD (#89, #102)
 
-- The pack voltage follows the load with a 0.35 s lag (`PACK_V_TAU`), so it dips on a punch and visibly recovers at idle. Thrust already scales with volts², so the sag is felt as well as shown.
+- (Quads: now as under "Stick, motors and battery" below.) The pack voltage follows the load with a 0.35 s lag (`PACK_V_TAU`), so it dips on a punch and visibly recovers at idle. Thrust already scales with volts², so the sag is felt as well as shown.
 - `low_battery_limits(soc)`: below 20 % charge, the rpm ceiling falls linearly to 55 % of the throttle range and spool-up gets up to 1.8x slower, so full throttle goes soft before the pack dies. An empty pack still cuts the motors (#39).
 - OSD battery line: `BAT 23.1V 94%  3:25`, with pack volts from the sag model and time left at the 4 s averaged draw.
 - Test `tired_pack_sags_recovers_and_softens_full_throttle`.
@@ -1650,6 +1650,15 @@ airmode, for comparison.
   flip it over in about a second ("turtle mode").
 
 `cargo test --release motor_table -- --ignored --nocapture` prints the numbers.
+
+## Stick, motors and battery (src/power.rs)
+
+Half stick makes 44 % of full thrust, a 5" draws 108 A at full throttle and its
+pack gives in by 2.3 V there, as measured on real ones. Figures and sources:
+[docs/DRONES.md](docs/DRONES.md#stick-motors-and-battery).
+
+Autopilots (return to home, the demo pilot) say what motor speed they want and
+`power::autopilot_stick` makes a stick of it, whatever the size and the pack.
 
 ## Rotor air (src/aero.rs)
 

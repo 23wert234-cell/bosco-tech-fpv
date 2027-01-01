@@ -18,28 +18,73 @@ has the weight they start with, camera included; their flight figures are withou
 
 | No. | Name | Weight | Thrust to weight | Top speed | Climb | Hovers | Cruises |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | 65 mm whoop | 24 g | 4.0 | 44 km/h | 31 m/s | 7.6 min | 5.8 min |
-| 1 | 75 mm whoop | 38 g | 4.2 | 47 km/h | 33 m/s | 11.7 min | 8.9 min |
-| **14** | **85 mm whoop** | 70 g | 4.4 | 52 km/h | 36 m/s | 13.5 min | 10.2 min |
-| 2 | 2" toothpick | 85 g | 5.0 | 59 km/h | 41 m/s | 13.5 min | 10.0 min |
-| 3 | 2.5" cinewhoop | 155 g | 4.9 | 62 km/h | 43 m/s | 16.2 min | 11.8 min |
-| **20** | **3" ultralight** | 135 g | 5.3 | 59 km/h | 42 m/s | 13.9 min | 10.3 min |
-| 4 | 3" micro | 249 g | 5.7 | 69 km/h | 48 m/s | 12.7 min | 9.1 min |
-| **21** | **3.5" ultralight** | 210 g | 5.0 | 60 km/h | 42 m/s | 17.1 min | 12.6 min |
-| **15** | **3.5" cinewhoop** | 520 g | 4.8 | 61 km/h | 40 m/s | 10.6 min | 7.8 min |
-| **22** | **4" ultralight** | 240 g | 5.0 | 61 km/h | 43 m/s | 19.4 min | 14.5 min |
-| **16** | **4" freestyle** | 420 g | 5.8 | 72 km/h | 49 m/s | 10.8 min | 7.7 min |
-| **23** | **5" ultralight** | 245 g | 5.2 | 65 km/h | 45 m/s | 18.8 min | 13.9 min |
-| 5 | 5" realistic | 720 g | 5.9 | 74 km/h | 48 m/s | 8.4 min | 6.0 min |
-| 6 | 5" classic | 1.25 kg | 3.8 | 65 km/h | 35 m/s | 6.1 min | 4.5 min |
-| **17** | **6" long range** | 950 g | 5.4 | 75 km/h | 45 m/s | 10.0 min | 7.1 min |
-| 7 | 7" long range | 1.65 kg | 3.8 | 70 km/h | 35 m/s | 10.0 min | 7.3 min |
-| **18** | **8" long range** | 2.10 kg | 3.8 | 71 km/h | 31 m/s | 11.7 min | 8.5 min |
-| 8 | X-class | 3.20 kg | 4.0 | 71 km/h | 24 m/s | 7.0 min | 5.1 min |
-| **19** | **10" cinelifter** | 4.60 kg | 4.0 | 71 km/h | 24 m/s | 12.4 min | 9.1 min |
+| 0 | 65 mm whoop | 24 g | 4.0 | 44 km/h | 30 m/s | 8.3 min | 5.5 min |
+| 1 | 75 mm whoop | 38 g | 4.2 | 48 km/h | 33 m/s | 12.1 min | 8.0 min |
+| **14** | **85 mm whoop** | 70 g | 4.4 | 52 km/h | 36 m/s | 14.6 min | 9.5 min |
+| 2 | 2" toothpick | 85 g | 5.0 | 59 km/h | 41 m/s | 15.7 min | 10.0 min |
+| 3 | 2.5" cinewhoop | 155 g | 4.9 | 62 km/h | 43 m/s | 17.7 min | 11.4 min |
+| **20** | **3" ultralight** | 135 g | 5.3 | 59 km/h | 42 m/s | 16.2 min | 10.5 min |
+| 4 | 3" micro | 249 g | 5.7 | 70 km/h | 49 m/s | 15.7 min | 9.7 min |
+| **21** | **3.5" ultralight** | 210 g | 5.0 | 60 km/h | 42 m/s | 19.4 min | 12.3 min |
+| **15** | **3.5" cinewhoop** | 520 g | 4.8 | 62 km/h | 41 m/s | 11.6 min | 7.4 min |
+| **22** | **4" ultralight** | 240 g | 5.0 | 62 km/h | 43 m/s | 21.6 min | 13.8 min |
+| **16** | **4" freestyle** | 420 g | 5.8 | 73 km/h | 50 m/s | 13.2 min | 8.2 min |
+| **23** | **5" ultralight** | 245 g | 5.2 | 64 km/h | 44 m/s | 20.8 min | 13.3 min |
+| 5 | 5" realistic | 720 g | 5.9 | 75 km/h | 50 m/s | 10.1 min | 6.2 min |
+| 6 | 5" classic | 1.25 kg | 3.8 | 66 km/h | 37 m/s | 5.6 min | 3.7 min |
+| **17** | **6" long range** | 950 g | 5.4 | 77 km/h | 49 m/s | 11.0 min | 6.8 min |
+| 7 | 7" long range | 1.65 kg | 3.8 | 73 km/h | 39 m/s | 8.8 min | 5.7 min |
+| **18** | **8" long range** | 2.10 kg | 3.8 | 74 km/h | 37 m/s | 9.9 min | 6.4 min |
+| 8 | X-class | 3.20 kg | 4.0 | 77 km/h | 35 m/s | 6.1 min | 3.9 min |
+| **19** | **10" cinelifter** | 4.60 kg | 4.0 | 77 km/h | 35 m/s | 10.7 min | 6.8 min |
 
 The test `new_sizes_fit_in_between` (`src/phys_tests.rs`) prints this table and
 checks that the figures rise and fall with the size.
+
+## Stick, motors and battery
+
+![Thrust and current against the stick, before, now and on test benches](pr/throttle.jpg)
+
+All quads share the formulas of `src/power.rs`; the planes have their own.
+
+| 5" realistic, full pack | In the game | Real ones | From |
+| --- | --- | --- | --- |
+| Thrust at half stick, share of full | 44 % | 37 to 45 % | bench 1, 2 |
+| Current at full throttle | 108 A held, 117 A in a climb | about 120 A in a punch, 80 to 160 A at most | 3, 4 |
+| Voltage lost there | 2.3 to 2.5 V | 2.5 V | 3 |
+| Current in a hover | 7.8 A | about 5.5 A at 650 g | 3 |
+| Cell at rest, half full | 3.82 V | 3.8 to 3.85 V | 5, 6 |
+| Full throttle with 25 % left | 81 % of a full pack's | | |
+
+- **Motors.** A propeller loads its motor with the square of its speed, so towards the
+  top more stick makes less and less speed. Thrust goes with the square of the speed, current
+  with its cube, both with the square of the voltage.
+- **Resistance.** 3.6 mΩ a cell for 1300 mAh with leads and plug (source 3 has 3.5), half
+  of that for twice the size. Small quads have thin leads and tiny plugs: a 65 mm whoop loses 4 V in
+  a punch, an 8" less than 1 V. Most of a sag is there at once, so the voltage follows within 0.1 s.
+- **Battery at rest.** Down quickly from 4.2 V, long nearly level between 3.9 and 3.7 V, and a
+  cliff below 10 %: the middle of the published tables (5, 6).
+- **`rated_v`** is the pack voltage at which a class makes its `max_thrust`. It is chosen so that
+  a punch and the climb stayed about as they were before the packs got real. From 7" up that
+  was not possible: their packs used to sag by 5 to 9 V, which no such pack does, so they now start a little
+  softer and climb faster.
+- **Six cells for all.** The OSD shows every quad as if it had six cells. So the current of a small one
+  is not what a real 1S whoop draws, but the flying time and the share of voltage it loses are.
+
+A pack lasts the 5" realistic about 10 minutes in a hover, about 2.5 to 3 minutes in freestyle and one minute
+at full throttle. Each race of the game can be flown on one pack with it: the fastest laps take
+16 to 90 % of it, half of them less than 30 %.
+
+Sources, read in December 2026:
+
+1. MEPS NEON 2207 V2 1950KV with SZ5145 propellers at 25.2 V, in steps of 10 %: <https://dronemotors.la/motors/meps-neon-2207>
+2. Five33 Headsup 2207 with HQ 5x4.3x3, in steps of 25 %: <https://www.miniquadtestbench.com/assets/components/motordata/motorinfo.php?uid=287>
+3. FPV Handbook, a 650 g build with its battery: <https://fpvhandbook.com/docs/builds/freestyle-5inch/>, <https://fpvhandbook.com/docs/roadmap/module-6/>
+4. Peak currents by size: <https://fpv-db.com>
+5. Voltage at rest: <https://vbatpower.com/reference/battery-voltage-soc/>, <https://azizbench.com/battery-voltage-chart/li-ion-1s/>
+6. The same, measured for battery gauges: <https://www.analog.com/media/en/technical-documentation/design-notes/characterizing-a-lithiumion-li-cell-for-use-with-an-opencircuitvoltage-ocv-based-fuel-gauge.pdf>
+
+`cargo test --release power_table -- --ignored --nocapture` prints the curve and the figures.
 
 ## Where the figures of the later ones come from
 
@@ -65,7 +110,7 @@ missing or did not agree, the value lies between the neighbouring classes.
 
 Two things are the game's and not the hobby shop's, for all quads alike: the top
 speed, which its drag keeps well below that of real racers, and the flight time, from one
-formula of throttle and airspeed. The later sizes follow the older ones there, so that
+formula of motor speed, voltage and airspeed. The later sizes follow the older ones there, so that
 no size is a cheat.
 
 How fast the motors follow the stick (`motor_spool`) and how heavy the airframe
