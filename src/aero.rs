@@ -71,7 +71,7 @@ impl Wake {
             return None;
         }
         let spec = &DRONE_SPECS[class];
-        let force = (spec.max_thrust * rpm * rpm).min(2.0 * spec.mass * G);
+        let force = (spec.max_thrust * (rpm * NOMINAL_V / spec.rated_v).powi(2)).min(2.0 * spec.mass * G);
         let vi = induced(force, spec.vis_scale);
         if vi < 1.5 {
             return None;
@@ -421,20 +421,20 @@ mod tests {
     }
     /// share of full speed that carries the weight at 6 x 4.2 V
     fn hover(class: usize) -> f32 {
-        (DRONE_SPECS[class].mass * G / DRONE_SPECS[class].max_thrust).sqrt() * 22.2 / 25.2
+        (DRONE_SPECS[class].mass * G / DRONE_SPECS[class].max_thrust).sqrt() * DRONE_SPECS[class].rated_v / 25.2
     }
     /// Fly for `secs` at `k` times the hover thrust.
     fn carried(d: &mut Drone, terr: &Terrain, hz: f32, secs: f32, k: f32, mut each: impl FnMut(&mut Drone)) {
         // the throttle for it: rpm is monotonous in it
-        let want = RPM_FULL * (DRONE_SPECS[d.class].mass * G * k / DRONE_SPECS[d.class].max_thrust).sqrt();
+        let want = RPM_FULL * k.sqrt() * hover(d.class);
         let (mut lo, mut hi) = (0.0f32, 1.0f32);
         for _ in 0..20 {
             let m = (lo + hi) / 2.0;
-            if motor_rpm_target(m, 1.0) > want { hi = m } else { lo = m }
+            if power::rpm_target(m, 1.0) > want { hi = m } else { lo = m }
         }
         for _ in 0..(secs * hz).round() as usize {
             each(d);
-            (d.soc, d.batt_mah, d.pack_v, d.rpm) = (1.0, 1e9, 22.2, want);
+            (d.soc, d.batt_mah, d.pack_v, d.rpm) = (1.0, 1e9, 25.2, want);
             d.update(1.0 / hz, 0.0, 0.0, 0.0, lo, 0.0, [1.0; 3], &mut [], terr, true, DRONE_SPECS[d.class]);
         }
     }
@@ -636,7 +636,8 @@ mod tests {
     }
 
     /// A long drop, then full throttle: the quad shakes, a little, and more
-    /// than when the same punch comes out of a hover.
+    /// than when the same punch comes out of a hover. (The biggest hardly do:
+    /// their packs carry no more than what the motors are made for.)
     #[test]
     fn catching_a_drop_shakes_the_quad() {
         let t = flat();
@@ -657,7 +658,8 @@ mod tests {
             };
             let (turned, most) = run(240.0, 10.0);
             println!("class {c}: shakes through {turned:.1} deg, at most {most:.1} off level");
-            assert!((0.8..40.0).contains(&turned) && most < 5.0, "class {c}: {turned} deg in all, {most} at most");
+            let least = if matches!(c, 8 | 19) { 0.2 } else { 0.8 };
+            assert!((least..40.0).contains(&turned) && most < 5.0, "class {c}: {turned} deg in all, {most} at most");
             for hz in [30.0, 60.0] {
                 assert!((run(hz, 10.0).1 - most).abs() < 0.35, "class {c} at {hz}: {} of {most}", run(hz, 10.0).1);
             }

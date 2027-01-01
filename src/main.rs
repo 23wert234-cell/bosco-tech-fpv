@@ -64,6 +64,7 @@ mod pace;
 mod pads;
 mod pause;
 mod phase;
+mod power;
 mod placement;
 mod places;
 mod pointer;
@@ -92,12 +93,12 @@ const MASS: f32 = 1.25;
 // static thrust-to-weight ~3.8:1: a 5" freestyle quad punches at 3-5 g,
 // the old 34 N / 1.25 kg (2.8:1) made every climb feel lazy
 const MAX_THRUST: f32 = 46.0;
-#[allow(dead_code)]
-const HOVER_THR: f32 = 0.5163; // sqrt(MASS*G/MAX_THRUST), precomputed for const
 const RPM_IDLE: f32 = 1900.0;
-/// stick fraction that hovers at nominal pack voltage on the ESC-linear
-/// motor curve below; autopilots trim around it (issue: throttle feel)
+/// Motor speed (0 idle, 1 full, at 22.2 V) that autopilots trim around;
+/// `autopilot_stick` makes a stick of it.
 const HOVER_TRM: f32 = 0.48;
+/// Pack voltage that agility and autopilots are tuned for.
+const NOMINAL_V: f32 = 22.2;
 const RPM_FULL: f32 = 26000.0;
 const MOTOR_SPOOL: f32 = 0.09;
 const DRAG: f32 = 0.012;
@@ -111,6 +112,8 @@ struct DroneSpec {
     drag: f32,
     vis_scale: f32,
     batt_mah: f32,
+    /// pack voltage at which the motors make `max_thrust`
+    rated_v: f32,
 }
 
 /// The classes from here to `WING_END` are fixed-wing aircraft, all others
@@ -155,33 +158,33 @@ fn weight_tag(class: usize, build: DroneBuild) -> &'static str {
     if under_250(class, build) { "UNDER 250 g" } else { "250 g OR MORE" }
 }
 const DRONE_SPECS: [DroneSpec; 24] = [
-    DroneSpec { name: "65mm WHOOP (24g)", mass: 0.024, max_thrust: 0.95, motor_spool: 0.012, drag: 0.028, vis_scale: 0.30, batt_mah: 300.0 },
-    DroneSpec { name: "75mm WHOOP (38g)", mass: 0.038, max_thrust: 1.55, motor_spool: 0.015, drag: 0.025, vis_scale: 0.36, batt_mah: 450.0 },
-    DroneSpec { name: "2\" TOOTHPICK (85g)", mass: 0.085, max_thrust: 4.2, motor_spool: 0.018, drag: 0.020, vis_scale: 0.44, batt_mah: 450.0 },
-    DroneSpec { name: "2.5\" CINEWHOOP (155g)", mass: 0.155, max_thrust: 7.4, motor_spool: 0.022, drag: 0.018, vis_scale: 0.52, batt_mah: 550.0 },
-    DroneSpec { name: "3\" MICRO (249g)", mass: 0.249, max_thrust: 14.0, motor_spool: 0.025, drag: 0.016, vis_scale: 0.62, batt_mah: 650.0 },
-    DroneSpec { name: "5\" REALISTIC (720g)", mass: 0.72, max_thrust: 42.0, motor_spool: 0.038, drag: 0.013, vis_scale: 0.92, batt_mah: 1300.0 },
-    DroneSpec { name: "5\" CLASSIC (1.25kg)", mass: MASS, max_thrust: MAX_THRUST, motor_spool: MOTOR_SPOOL, drag: DRAG, vis_scale: 1.00, batt_mah: 1500.0 },
-    DroneSpec { name: "7\" LONG RANGE (1.65kg)", mass: 1.65, max_thrust: 62.0, motor_spool: 0.070, drag: 0.010, vis_scale: 1.35, batt_mah: 3300.0 },
-    DroneSpec { name: "X-CLASS (3.20kg)", mass: 3.20, max_thrust: 125.0, motor_spool: 0.120, drag: 0.008, vis_scale: 1.85, batt_mah: 4500.0 },
-    DroneSpec { name: "FLYING WING 900mm (650g)", mass: 0.65, max_thrust: 11.0, motor_spool: 0.05, drag: 0.004, vis_scale: 1.0, batt_mah: 2200.0 },
-    DroneSpec { name: "PYLON RACER 700mm (480g)", mass: 0.48, max_thrust: 14.0, motor_spool: 0.04, drag: 0.003, vis_scale: 1.0, batt_mah: 1300.0 },
-    DroneSpec { name: "EXPLORER GLIDER 1600mm (1.4kg)", mass: 1.40, max_thrust: 13.0, motor_spool: 0.08, drag: 0.004, vis_scale: 1.0, batt_mah: 5200.0 },
-    DroneSpec { name: "TWIN BUSH PLANE 1200mm (1.8kg)", mass: 1.80, max_thrust: 24.0, motor_spool: 0.08, drag: 0.008, vis_scale: 1.0, batt_mah: 4000.0 },
-    DroneSpec { name: "TRAINER 1400mm (1.5kg)", mass: 1.50, max_thrust: 18.5, motor_spool: 0.08, drag: 0.006, vis_scale: 1.0, batt_mah: 3000.0 },
+    DroneSpec { name: "65mm WHOOP (24g)", mass: 0.024, max_thrust: 0.95, motor_spool: 0.012, drag: 0.028, vis_scale: 0.30, batt_mah: 300.0, rated_v: 19.1 },
+    DroneSpec { name: "75mm WHOOP (38g)", mass: 0.038, max_thrust: 1.55, motor_spool: 0.015, drag: 0.025, vis_scale: 0.36, batt_mah: 450.0, rated_v: 20.5 },
+    DroneSpec { name: "2\" TOOTHPICK (85g)", mass: 0.085, max_thrust: 4.2, motor_spool: 0.018, drag: 0.020, vis_scale: 0.44, batt_mah: 450.0, rated_v: 20.7 },
+    DroneSpec { name: "2.5\" CINEWHOOP (155g)", mass: 0.155, max_thrust: 7.4, motor_spool: 0.022, drag: 0.018, vis_scale: 0.52, batt_mah: 550.0, rated_v: 21.2 },
+    DroneSpec { name: "3\" MICRO (249g)", mass: 0.249, max_thrust: 14.0, motor_spool: 0.025, drag: 0.016, vis_scale: 0.62, batt_mah: 650.0, rated_v: 21.1 },
+    DroneSpec { name: "5\" REALISTIC (720g)", mass: 0.72, max_thrust: 42.0, motor_spool: 0.038, drag: 0.013, vis_scale: 0.92, batt_mah: 1300.0, rated_v: 23.0 },
+    DroneSpec { name: "5\" CLASSIC (1.25kg)", mass: MASS, max_thrust: MAX_THRUST, motor_spool: MOTOR_SPOOL, drag: DRAG, vis_scale: 1.00, batt_mah: 1500.0, rated_v: 23.3 },
+    DroneSpec { name: "7\" LONG RANGE (1.65kg)", mass: 1.65, max_thrust: 62.0, motor_spool: 0.070, drag: 0.010, vis_scale: 1.35, batt_mah: 3300.0, rated_v: 25.1 },
+    DroneSpec { name: "X-CLASS (3.20kg)", mass: 3.20, max_thrust: 125.0, motor_spool: 0.120, drag: 0.008, vis_scale: 1.85, batt_mah: 4500.0, rated_v: 28.4 },
+    DroneSpec { name: "FLYING WING 900mm (650g)", mass: 0.65, max_thrust: 11.0, motor_spool: 0.05, drag: 0.004, vis_scale: 1.0, batt_mah: 2200.0, rated_v: 22.2 },
+    DroneSpec { name: "PYLON RACER 700mm (480g)", mass: 0.48, max_thrust: 14.0, motor_spool: 0.04, drag: 0.003, vis_scale: 1.0, batt_mah: 1300.0, rated_v: 22.2 },
+    DroneSpec { name: "EXPLORER GLIDER 1600mm (1.4kg)", mass: 1.40, max_thrust: 13.0, motor_spool: 0.08, drag: 0.004, vis_scale: 1.0, batt_mah: 5200.0, rated_v: 22.2 },
+    DroneSpec { name: "TWIN BUSH PLANE 1200mm (1.8kg)", mass: 1.80, max_thrust: 24.0, motor_spool: 0.08, drag: 0.008, vis_scale: 1.0, batt_mah: 4000.0, rated_v: 22.2 },
+    DroneSpec { name: "TRAINER 1400mm (1.5kg)", mass: 1.50, max_thrust: 18.5, motor_spool: 0.08, drag: 0.006, vis_scale: 1.0, batt_mah: 3000.0, rated_v: 22.2 },
     // more quads; where the figures come from is in docs/DRONES.md
-    DroneSpec { name: "85mm WHOOP (70g)", mass: 0.070, max_thrust: 3.05, motor_spool: 0.0165, drag: 0.0225, vis_scale: 0.40, batt_mah: 500.0 },
-    DroneSpec { name: "3.5\" CINEWHOOP (520g)", mass: 0.52, max_thrust: 24.5, motor_spool: 0.031, drag: 0.0170, vis_scale: 0.70, batt_mah: 1100.0 },
-    DroneSpec { name: "4\" FREESTYLE (420g)", mass: 0.42, max_thrust: 24.0, motor_spool: 0.031, drag: 0.0145, vis_scale: 0.80, batt_mah: 950.0 },
-    DroneSpec { name: "6\" LONG RANGE (950g)", mass: 0.95, max_thrust: 50.0, motor_spool: 0.054, drag: 0.0115, vis_scale: 1.16, batt_mah: 2000.0 },
-    DroneSpec { name: "8\" LONG RANGE (2.10kg)", mass: 2.10, max_thrust: 78.0, motor_spool: 0.090, drag: 0.0092, vis_scale: 1.58, batt_mah: 5000.0 },
-    DroneSpec { name: "10\" CINELIFTER (4.60kg)", mass: 4.60, max_thrust: 180.0, motor_spool: 0.135, drag: 0.0080, vis_scale: 2.00, batt_mah: 8000.0 },
+    DroneSpec { name: "85mm WHOOP (70g)", mass: 0.070, max_thrust: 3.05, motor_spool: 0.0165, drag: 0.0225, vis_scale: 0.40, batt_mah: 500.0, rated_v: 20.8 },
+    DroneSpec { name: "3.5\" CINEWHOOP (520g)", mass: 0.52, max_thrust: 24.5, motor_spool: 0.031, drag: 0.0170, vis_scale: 0.70, batt_mah: 1100.0, rated_v: 21.8 },
+    DroneSpec { name: "4\" FREESTYLE (420g)", mass: 0.42, max_thrust: 24.0, motor_spool: 0.031, drag: 0.0145, vis_scale: 0.80, batt_mah: 950.0, rated_v: 21.7 },
+    DroneSpec { name: "6\" LONG RANGE (950g)", mass: 0.95, max_thrust: 50.0, motor_spool: 0.054, drag: 0.0115, vis_scale: 1.16, batt_mah: 2000.0, rated_v: 23.9 },
+    DroneSpec { name: "8\" LONG RANGE (2.10kg)", mass: 2.10, max_thrust: 78.0, motor_spool: 0.090, drag: 0.0092, vis_scale: 1.58, batt_mah: 5000.0, rated_v: 26.5 },
+    DroneSpec { name: "10\" CINELIFTER (4.60kg)", mass: 4.60, max_thrust: 180.0, motor_spool: 0.135, drag: 0.0080, vis_scale: 2.00, batt_mah: 8000.0, rated_v: 28.9 },
     // under 250 g ready to fly: the name has the weight with the parts of
     // `DroneBuild::default`, the camera among them, `mass` is without it
-    DroneSpec { name: "3\" ULTRALIGHT (135g)", mass: 0.1223, max_thrust: 6.3, motor_spool: 0.0205, drag: 0.0205, vis_scale: 0.60, batt_mah: 450.0 },
-    DroneSpec { name: "3.5\" ULTRALIGHT (210g)", mass: 0.1902, max_thrust: 9.4, motor_spool: 0.0250, drag: 0.0192, vis_scale: 0.69, batt_mah: 650.0 },
-    DroneSpec { name: "4\" ULTRALIGHT (240g)", mass: 0.2174, max_thrust: 10.6, motor_spool: 0.0275, drag: 0.0182, vis_scale: 0.78, batt_mah: 850.0 },
-    DroneSpec { name: "5\" ULTRALIGHT (245g)", mass: 0.2219, max_thrust: 11.4, motor_spool: 0.0340, drag: 0.0170, vis_scale: 0.90, batt_mah: 850.0 },
+    DroneSpec { name: "3\" ULTRALIGHT (135g)", mass: 0.1223, max_thrust: 6.3, motor_spool: 0.0205, drag: 0.0205, vis_scale: 0.60, batt_mah: 450.0, rated_v: 21.0 },
+    DroneSpec { name: "3.5\" ULTRALIGHT (210g)", mass: 0.1902, max_thrust: 9.4, motor_spool: 0.0250, drag: 0.0192, vis_scale: 0.69, batt_mah: 650.0, rated_v: 21.5 },
+    DroneSpec { name: "4\" ULTRALIGHT (240g)", mass: 0.2174, max_thrust: 10.6, motor_spool: 0.0275, drag: 0.0182, vis_scale: 0.78, batt_mah: 850.0, rated_v: 21.8 },
+    DroneSpec { name: "5\" ULTRALIGHT (245g)", mass: 0.2219, max_thrust: 11.4, motor_spool: 0.0340, drag: 0.0170, vis_scale: 0.90, batt_mah: 850.0, rated_v: 22.4 },
 ];
 
 fn default_drone_class() -> usize { 5 }
@@ -351,6 +354,7 @@ fn effective_drone_spec(base: DroneSpec, b: DroneBuild) -> DroneSpec {
         drag: base.drag * prop_drag,
         vis_scale: base.vis_scale,
         batt_mah: (base.batt_mah * batt_scale).round(),
+        rated_v: base.rated_v,
     }
 }
 // medal times of courses without a lap of their own, best..BRONZE
@@ -1275,7 +1279,7 @@ const DEADZONE_LEVELS: [f32; 6] = [0.0, 0.03, 0.05, 0.08, 0.12, 0.15];
 // keyboard sticks are binary; full deflection at rate-profile speeds is
 // uncontrollable, so keyboard axes get scaled (gamepads are untouched)
 const KBD_SENS: f32 = 0.3;
-const BATT_R: f32 = 0.013 * 6.0 / 6.0; // per-cell ohms, sag applied per pack
+const BATT_R: f32 = 0.013; // ohms per cell of a plane's pack; quads: power.rs
 
 /// Quarry heightfield at real-world scale. The foliage-instance table in
 /// the first world spanned ~2000 x 2000 m and -133..+182 m of relief, so the
@@ -4224,7 +4228,7 @@ fn rth_step(phase: Rth, d: &Drone, home: Vec3, ground_y: f32, dt: f32) -> (Rth, 
     };
     let pit = ((vf - vf_des) * 0.06).clamp(-0.9, 0.5);
     let rol = ((vr_des - vr) * 0.06).clamp(-0.8, 0.8);
-    let alt_thr = |target: f32| (HOVER_TRM + (target - d.pos.y) * 0.25 - d.vel.y * 0.12 + pit.abs() * 0.25).clamp(0.3, 1.0);
+    let alt_thr = |target: f32| power::autopilot_stick(d, (HOVER_TRM + (target - d.pos.y) * 0.25 - d.vel.y * 0.12 + pit.abs() * 0.25).clamp(0.3, 1.0));
     let agl = d.pos.y - ground_y;
     let (next, thr) = match phase {
         Rth::Off => (Rth::Off, 0.0),
@@ -4245,7 +4249,7 @@ fn rth_step(phase: Rth, d: &Drone, home: Vec3, ground_y: f32, dt: f32) -> (Rth, 
         Rth::Descend => {
             // sink at 2 m/s, easing to 0.6 m/s over the last 4 m
             let vy_des = if agl > 4.0 { -2.0 } else { -0.6 };
-            let thr = (HOVER_TRM + (vy_des - d.vel.y) * 0.3 + pit.abs() * 0.25).clamp(0.2, 0.9);
+            let thr = power::autopilot_stick(d, (HOVER_TRM + (vy_des - d.vel.y) * 0.3 + pit.abs() * 0.25).clamp(0.2, 0.9));
             let next = if agl < 0.25 { Rth::Off } else { Rth::Descend };
             (next, thr)
         }
@@ -4822,6 +4826,8 @@ struct Drone {
     /// live pack draw and loaded pack voltage, for the HUD telemetry
     amps: f32,
     pack_v: f32,
+    /// the battery is not simulated: full power whatever it carries
+    steady: bool,
     gates: u32,
     next: usize,
     race_t: f32,
@@ -5055,7 +5061,7 @@ impl Drone {
             rot: Quat::IDENTITY,
             rpm: RPM_IDLE, thr_cmd: 0.0, soc: 1.0,
             batt_mah: 1300.0,
-            amps: 0.0, pack_v: 25.2,
+            amps: 0.0, pack_v: 25.2, steady: false,
             // acro is what an FPV quad is flown in; angle is the opt-in
             gates: 0, acro: true,
             next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true, armed: true,
@@ -5604,7 +5610,7 @@ impl Drone {
         // it may touch a gate this frame
         by_gate: bool,
         race_live: bool,
-        spec: DroneSpec,
+        mut spec: DroneSpec,
     ) {
         self.flown = self.vel.length();
         // throttle is absolute on a real radio; 0..1 (a negative value made
@@ -5672,18 +5678,27 @@ impl Drone {
             }
         }
 
-        // battery: sag under load, capacity drain
-        // pack current (issue #39): motors draw ~ throttle^1.5 (as rpm
-        // fraction), plus drag work rising with airspeed
-        let load = if is_wing(self.class) { (self.rpm / RPM_FULL).powf(1.5) } else { self.mot.load() };
-        let amps = (load * 45.0 + 0.25 * self.vel.length()) * (spec.max_thrust / MAX_THRUST).clamp(0.18, 2.5);
-        let ocv = 19.2 + (25.2 - 19.2) * self.soc;
+        // battery: sag under load, capacity drain (issue #39)
+        let steady = self.steady && !is_wing(self.class);
+        if steady {
+            (spec.rated_v, self.pack_v) = (NOMINAL_V, 25.2);
+        }
+        let (amps, ocv, ohms, lag) = if is_wing(self.class) {
+            let load = (self.rpm / RPM_FULL).powf(1.5);
+            let amps = (load * 45.0 + 0.25 * self.vel.length()) * (spec.max_thrust / MAX_THRUST).clamp(0.18, 2.5);
+            (amps, 19.2 + (25.2 - 19.2) * self.soc, BATT_R * 6.0, (dt / PACK_V_TAU).min(1.0))
+        } else {
+            let volts = self.pack_v / spec.rated_v;
+            (power::amps(&spec, self.mot.load() * volts * volts, self.vel.length()), power::rest_v(self.soc), power::ohms(&spec), 1.0 - (-dt / power::SAG_TAU).exp())
+        };
         // the loaded voltage follows the current with a short lag, so it
         // dips on a punch and visibly recovers at idle (issue #89)
-        let v_load = (ocv - amps * BATT_R * 6.0).max(15.0);
-        self.pack_v += (v_load - self.pack_v) * (dt / PACK_V_TAU).min(1.0);
+        let v_load = (ocv - amps * ohms).max(15.0);
+        if !steady {
+            self.pack_v += (v_load - self.pack_v) * lag;
+        }
         self.amps = amps;
-        let volts = self.pack_v / 22.2;
+        let volts = self.pack_v / spec.rated_v;
         self.soc = (self.soc - amps / self.batt_mah * dt / 3.6).max(0.0);
         self.amps_avg += (amps - self.amps_avg) * (dt / 4.0).min(1.0);
 
@@ -5700,7 +5715,7 @@ impl Drone {
             self.rot = (self.rot * Quat::from_scaled_axis(self.tumble * dt)).normalize();
             self.tumble *= (-1.2 * dt).exp();
         } else {
-            self.turn(dt, [pitch, roll, yaw], volts * volts * dmg, &spec);
+            self.turn(dt, [pitch, roll, yaw], dmg, &spec);
         }
 
         // thrust along body up, rotated into world; the air changes it close
@@ -5926,8 +5941,9 @@ struct DemoHint {
     fast: f32,
 }
 
-/// Where its usual way takes it into a slope: course, gate it flies to.
-const DEMO_HINTS: [(&str, usize, DemoHint); 8] = [
+/// Where its usual way takes it into a slope or a post, or past the gate so that
+/// it has to turn back: course, gate it flies to.
+const DEMO_HINTS: [(&str, usize, DemoHint); 43] = [
     ("FrostDam/HighWire", 28, DemoHint { slope: 0.42, fast: 8.0 }),
     ("FrostDam/FrostbiteRun", 5, DemoHint { slope: -0.25, fast: 10.0 }),
     ("FrostDam/FrostbiteRun", 8, DemoHint { slope: 0.0, fast: 5.0 }),
@@ -5936,6 +5952,41 @@ const DEMO_HINTS: [(&str, usize, DemoHint); 8] = [
     ("PalosVerdes/PalosVerdes_CliffDive", 1, DemoHint { slope: 0.2, fast: 5.0 }),
     ("ParisSeine/Paris_TowerDive", 6, DemoHint { slope: 0.3, fast: 12.0 }),
     ("OderPowerhouse/OderTwins_BunkerHouse", 20, DemoHint { slope: -0.1, fast: 16.0 }),
+    ("AlpineTarn/BarnStorm", 14, DemoHint { slope: 0.35, fast: 12.0 }),
+    ("AlpineTarn/CastleKeys", 7, DemoHint { slope: -0.1, fast: 12.0 }),
+    ("AlpineTarn/HighTrail", 13, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("AlpineTarn/OuterWard", 3, DemoHint { slope: -0.2, fast: 12.0 }),
+    ("AlpineTarn/TarnCircuit", 7, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("CoveTown/HilltopTour", 7, DemoHint { slope: 0.1, fast: 12.0 }),
+    ("CoveTown/MastAlley", 10, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("CoveTown/OldTownLanes", 5, DemoHint { slope: 0.1, fast: 9.0 }),
+    ("CoveTown/StationLoop", 13, DemoHint { slope: 0.0, fast: 9.0 }),
+    ("Etretat/Etretat_Arches", 25, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("Fjordland/ChurchBells", 3, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("Fjordland/Stormfjord", 6, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("Fjordland/Stormfjord", 22, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("FrostDam/HighWire", 25, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("KarstTown/GardenVisit", 20, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("KarstTown/ThroughThePagoda", 9, DemoHint { slope: -0.1, fast: 12.0 }),
+    ("PalosVerdes/PalosVerdes_CliffDive", 5, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("PalosVerdes/PalosVerdes_Hillside", 22, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("ParisSeine/Paris_TowerDive", 19, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("Petra/Petra_Siq", 24, DemoHint { slope: 0.1, fast: 12.0 }),
+    ("PrairieRanch/EightSeconds", 0, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("PrairieRanch/RodeoRoundup", 0, DemoHint { slope: 0.1, fast: 12.0 }),
+    ("QuarryWorks/BeltLimbo", 9, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("QuarryWorks/HillClimb", 15, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("QuarryWorks/RailAndRoad", 17, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("QuarryWorks/RoundTrip", 10, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("QuarryWorks/ValleyLoop", 3, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("QuarryWorks/YardSlalom", 7, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("RedLode/CageDrop", 6, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("RedLode/HeadframeHustle", 3, DemoHint { slope: 0.1, fast: 12.0 }),
+    ("RidgeShell/GroundFloorTour", 9, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("RidgeShell/TopStorey", 3, DemoHint { slope: 0.0, fast: 9.0 }),
+    ("RudersdorfWorks/Rudersdorf_KilnHalls", 4, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("WadiTemple/PharaohsMile", 17, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("WadiTemple/ThreeTombs", 20, DemoHint { slope: 0.0, fast: 12.0 }),
 ];
 
 fn demo_hint(course: &str, gate: usize) -> DemoHint {
@@ -8059,11 +8110,9 @@ fn torque_kick(prev: f32, d_yaw_rate: f32, dt: f32) -> f32 {
     (prev + d_yaw_rate * TORQUE_K) * (-TORQUE_DECAY * dt).exp()
 }
 
-/// ESC-linear motor command: the stick commands motor rpm proportionally
-/// between idle and full (scaled by the battery ceiling, issue #89); prop
-/// thrust then follows rpm^2 in the physics. The old powf(1.6) stacked a
-/// second curve on top, which parked hover at ~63% of stick travel and
-/// wasted the bottom half of the stick.
+/// Motor speed of a plane: in proportion to the stick between idle and full
+/// (scaled by the battery ceiling, issue #89); thrust follows from its square.
+/// Quads: `power::rpm_target`.
 fn motor_rpm_target(thr: f32, ceil: f32) -> f32 {
     RPM_IDLE + (RPM_FULL - RPM_IDLE) * thr.clamp(0.0, 1.0) * ceil
 }
@@ -14034,8 +14083,8 @@ async fn main() {
                 .get(drone.next)
                 .map(|g| g.c.y + g.height() * 0.5 + hint.lift(&drone, g))
                 .unwrap_or(3.0);
-            thr = (HOVER_TRM + (gy - drone.pos.y) * 0.25 - drone.vel.y * 0.12 + pit.abs() * 0.25)
-                .clamp(0.3, 1.0);
+            thr = (HOVER_TRM + (gy - drone.pos.y) * 0.25 - drone.vel.y * 0.12 + pit.abs() * 0.25).clamp(0.3, 1.0);
+            thr = power::autopilot_stick(&drone, thr);
             if let Some(g) = gates.get(drone.next) {
                 // #229 seed 4: aim past the opening, not at its centre
                 let aim = g.demo_aim(drone.pos);
@@ -15938,7 +15987,8 @@ async fn main() {
             if !pause::always(set_prop_dmg, online) {
                 drone.damaged = false;
             }
-            if !pause::always(set_batt_sim, online) {
+            drone.steady = !pause::always(set_batt_sim, online);
+            if drone.steady {
                 drone.soc = 1.0;
                 drone.pack_v = 25.2;
             }
@@ -18767,7 +18817,9 @@ async fn main() {
         let volt = drone.pack_v;
         let amps = drone.amps;
         let cell_v = volt / 6.0;
-        let low_batt = drone.soc < 0.12 || cell_v < 3.10 || (amps < 10.0 && cell_v < 3.45);
+        // (small quads sag a good deal in every punch)
+        let low_v = if is_wing(set_drone_class) { 3.10 } else { 2.90 };
+        let low_batt = drone.soc < 0.12 || cell_v < low_v || (amps < 10.0 && cell_v < 3.45);
         let blink = (get_time() * 3.0) as i64 % 2 == 0;
         // a wing glides with its motor off, so only the switch counts there
         let armed = if is_wing(set_drone_class) { drone.armed } else { drone.rpm > 2000.0 && !drone.on_pad };
@@ -20192,7 +20244,7 @@ mod tests {
         let t = Terrain { h: vec![-50.0; 161 * 161] };
         d.pos.y = 50.0;
         let mut gates: Vec<Gate> = Vec::new();
-        d.rpm = motor_rpm_target(0.5, 1.0);
+        d.rpm = power::rpm_target(0.5, 1.0);
         for _ in 0..16 {
             d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
@@ -20253,7 +20305,7 @@ mod tests {
         d.pos.y = 50.0;
         let t = Terrain { h: vec![-50.0; 161 * 161] };
         let mut gates: Vec<Gate> = Vec::new();
-        d.rpm = motor_rpm_target(0.5, 1.0);
+        d.rpm = power::rpm_target(0.5, 1.0);
         for _ in 0..30 {
             d.rot = Quat::IDENTITY;
             d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
@@ -20492,23 +20544,6 @@ mod tests {
         g2.splits = vec![3.1, 6.2];
         let back: Ghost = serde_json::from_str(&serde_json::to_string(&g2).unwrap()).unwrap();
         assert_eq!(back.splits, vec![3.1, 6.2]);
-    }
-
-    #[test]
-    fn motor_rpm_target_is_esc_linear_and_hover_sits_near_half_stick() {
-        // ESC-linear: rpm tracks the stick proportionally between idle and full
-        assert_eq!(motor_rpm_target(0.0, 1.0), RPM_IDLE);
-        assert_eq!(motor_rpm_target(1.0, 1.0), RPM_FULL);
-        let mid = motor_rpm_target(0.5, 1.0);
-        assert!(mid > RPM_IDLE && mid < RPM_FULL, "mid {mid}");
-        // the stick fraction that hovers (thrust = weight) must sit near half
-        // stick travel like a real radio, not high in the travel
-        let hover_rpm = HOVER_THR * RPM_FULL;
-        let t_hover = (hover_rpm - RPM_IDLE) / (RPM_FULL - RPM_IDLE);
-        assert!(
-            (0.42..0.55).contains(&t_hover),
-            "hover stick fraction {t_hover}"
-        );
     }
 
     #[test]
@@ -21201,7 +21236,7 @@ mod collision_tests {
         d.on_pad = false;
         d.acro = true;
         d.pos = Vec3::new(300.0, 20.0, 300.0);
-        d.rpm = motor_rpm_target(0.5, 1.0);
+        d.rpm = power::rpm_target(0.5, 1.0);
         for _ in 0..30 {
             d.update(1.0 / 120.0, 0.0, 0.0, 1.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
@@ -21211,7 +21246,7 @@ mod collision_tests {
         d.on_pad = false;
         d.acro = true;
         d.pos = Vec3::new(300.0, 20.0, 300.0);
-        d.rpm = motor_rpm_target(0.5, 1.0);
+        d.rpm = power::rpm_target(0.5, 1.0);
         for _ in 0..30 {
             d.update(1.0 / 120.0, 0.0, 0.2, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }

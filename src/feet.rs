@@ -174,7 +174,9 @@ impl Drone {
                 if fast > 1e-6 {
                     let want = h.rub - v * mass(h.r, v / fast);
                     let to = want.clamp_length_max(rub * h.push);
-                    slips |= round == 11 && to != want && fast > 1e-4;
+                    // (one that carries nothing holds nothing, and what 0.3 m/s2
+                    // add in a step is not slipping)
+                    slips |= round == 11 && to != want && fast > 0.3 * dt && h.push > 0.0;
                     let j = to - h.rub;
                     h.rub = to;
                     vel += j;
@@ -182,7 +184,9 @@ impl Drone {
                 }
             }
         }
-        let held = hits[..4].iter().flatten().filter(|h| h.push > 0.0).count() >= 3;
+        // (on a floor that is not quite flat it rocks on two of the three)
+        let feet = || hits[..4].iter().flatten();
+        let held = feet().count() >= 3 && feet().filter(|h| h.push > 0.0).count() >= 2;
         if held && !slips && vel.length() < STILL.0 && spin.length() < STILL.1 {
             (vel, spin) = (Vec3::ZERO, Vec3::ZERO);
         }

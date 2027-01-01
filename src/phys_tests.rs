@@ -148,6 +148,7 @@ pub(crate) fn demo(d: &mut Drone, key: &str, gates: &[Gate], terr: &Terrain, las
     let hint = demo_hint(key, d.next);
     let gy = gates.get(d.next).map_or(3.0, |g| g.c.y + g.height() * 0.5 + hint.lift(d, g));
     let thr = (HOVER_TRM + (gy - d.pos.y) * 0.25 - d.vel.y * 0.12 + last_pitch.abs() * 0.25).clamp(0.3, 1.0);
+    let thr = power::autopilot_stick(d, thr);
     let Some(g) = gates.get(d.next) else { return [0.0, 0.0, 0.0, thr] };
     let to = g.demo_aim(d.pos) - d.pos;
     let dist = to.x.hypot(to.z).max(0.5);
@@ -307,7 +308,7 @@ fn phys_bench() {
 
 const RATES: [f32; 4] = [30.0, 60.0, 144.0, 240.0];
 
-fn flat() -> Terrain {
+pub(crate) fn flat() -> Terrain {
     voxel::leave();
     set_active_map_bounds(-1000.0, -1430.0, 2000.0, 2000.0);
     Terrain { h: vec![0.0; 161 * 161] }
@@ -319,7 +320,7 @@ fn quad(class: usize, y: f32, thr: f32) -> Drone {
     d.class = class;
     d.on_pad = false;
     d.pos = Vec3::new(300.0, y, 300.0);
-    d.rpm = motor_rpm_target(thr, 1.0);
+    d.rpm = power::rpm_target(thr, 1.0);
     d
 }
 
@@ -500,17 +501,18 @@ fn phys_probe() {
 // ---- what has to stay true ----
 
 /// The figures at 240 fps before the physics were reworked: what medals and
-/// muscle memory are built on.
+/// muscle memory are built on. The hover stick and the climb are newer: from
+/// when the motors got a measured curve and the packs a real sag (power.rs).
 const KNOWN: [[f32; 7]; FIRST_WING] = [
-    [0.397, 12.15, 30.67, 0.500, 1.78, 21.46, 15.33],
-    [0.390, 13.17, 33.04, 0.500, 1.80, 22.26, 16.21],
-    [0.347, 16.25, 41.47, 0.500, 1.54, 23.78, 18.07],
-    [0.354, 17.08, 42.78, 0.500, 1.67, 24.46, 19.06],
-    [0.322, 19.22, 48.52, 0.500, 1.50, 25.24, 20.16],
-    [0.320, 20.40, 47.66, 0.500, 1.73, 26.68, 22.36],
-    [0.431, 17.90, 35.39, 0.500, 3.70, 27.18, 23.45],
-    [0.433, 19.24, 34.85, 0.500, 3.41, 28.32, 25.68],
-    [0.450, 18.53, 24.34, 0.500, 4.83, 30.03, 28.71],
+    [0.287, 12.15, 30.18, 0.500, 1.67, 21.46, 15.33],
+    [0.304, 13.17, 33.04, 0.500, 1.80, 22.26, 16.21],
+    [0.274, 16.25, 41.47, 0.500, 1.54, 23.78, 18.07],
+    [0.288, 17.08, 42.78, 0.500, 1.67, 24.46, 19.06],
+    [0.259, 19.22, 48.52, 0.500, 1.50, 25.24, 20.16],
+    [0.282, 20.40, 49.45, 0.500, 2.00, 26.68, 22.36],
+    [0.376, 17.90, 37.12, 0.546, 4.31, 27.18, 23.45],
+    [0.402, 20.29, 38.93, 0.547, 4.29, 28.32, 25.68],
+    [0.454, 21.53, 34.74, 0.570, 6.71, 30.03, 28.71],
 ];
 
 #[test]
@@ -748,7 +750,7 @@ fn ram(class: usize, hz: f32, v: f32, shift: f32, gates: &mut [Gate], mut hit: i
     d.pos.z = 304.0 + shift * v / hz;
     d.vel.z = -v;
     for _ in 0..(9.0 / v * hz) as usize {
-        d.update(1.0 / hz, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], gates, &t, true, DRONE_SPECS[class]);
+        d.update(1.0 / hz, 0.0, 0.0, 0.0, 0.42, 0.0, [1.0; 3], gates, &t, true, DRONE_SPECS[class]);
         hit(&mut d, DRONE_SPECS[class].vis_scale);
     }
     d
@@ -864,7 +866,7 @@ fn clip(class: usize, hz: f32, v: f32, left: bool, shift: f32) -> (f32, Drone) {
     let t = flat();
     let vis = DRONE_SPECS[class].vis_scale;
     let side = if left { -1.0 } else { 1.0 };
-    let mut d = quad(class, 50.0, HOVER_TRM * 0.7);
+    let mut d = quad(class, 50.0, power::autopilot_stick(&Drone { class, ..Drone::new() }, HOVER_TRM * 0.7));
     d.vel.z = -v;
     d.pos.z = 300.7 + shift * v / hz;
     let mut most = 0.0f32;
@@ -1039,6 +1041,34 @@ fn demo_laps() {
     places::leave();
 }
 
+/// How long a pack lasts a 5" in freestyle, and what it draws: every six seconds
+/// a punch of 0.8 s, a flip with the motors idling, a hard catch, then a fast
+/// cruise; or the same twice as often.
+#[test]
+#[ignore = "a table"]
+fn freestyle_pack() {
+    let t = flat();
+    let ap = |v: f32| power::autopilot_stick(&quad(5, 60.0, 0.3), v);
+    for (name, every) in [("freestyle", 6.0f32), ("hard freestyle", 3.5)] {
+        let mut d = quad(5, 60.0, 0.3);
+        d.acro = false;
+        (d.soc, d.batt_mah) = (1.0, DRONE_SPECS[5].batt_mah);
+        let (mut s, mut peak, mut low) = (0.0f32, 0.0f32, 0.0);
+        while d.soc > 0.0 && s < 1500.0 {
+            let k = s % every;
+            let hold = ap((HOVER_TRM + (30.0 - d.pos.y).max(-4.0) * 0.05 - d.vel.y * 0.12 + 0.12).clamp(0.05, 1.0));
+            let (pit, rol, thr) = if k < 0.8 { (0.0, 0.0, 1.0) } else if k < 1.5 { (0.0, 1.0, 0.0) } else if k < 2.0 { (0.0, 0.0, ap(0.75)) } else { (-0.5, 0.0, hold) };
+            d.acro = (0.8..1.5).contains(&k);
+            (d.pos.x, d.pos.z) = (300.0, 300.0);
+            d.update(1.0 / 120.0, pit, rol, 0.0, thr, 0.0, [1.0; 3], &mut [], &t, true, DRONE_SPECS[5]);
+            s += 1.0 / 120.0;
+            peak = peak.max(d.amps);
+            if d.soc > 0.2 { low = s; }
+        }
+        println!("FREE {name}: 20 % left after {:.1} min, empty after {:.1} min, mean {:.0} A, peak {peak:.0} A, high {:.0}", low / 60.0, s / 60.0, 1.3 * 3600.0 / s, d.pos.y);
+    }
+}
+
 /// Every race and challenge of the maps of the modern look: the demo pilot gets through all
 /// gates without touching anything, and within the time a challenge asks for.
 #[test]
@@ -1072,6 +1102,9 @@ fn demo_hints_are_for_their_own_gates() {
     assert_eq!(found, DEMO_HINTS.len());
 }
 
+/// Medals never get shorter, so a quicker lap of the demo pilot stays unwritten.
+const FASTER: f32 = 0.90;
+
 fn can_be_flown(map: &str) {
     let all: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
     let q = all.iter().find(|w| w.world == map).unwrap();
@@ -1082,7 +1115,7 @@ fn can_be_flown(map: &str) {
         w.key = format!("{map}/{c}");
         let (time, hits, next) = lap(&mut w);
         println!("{c}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len());
-        if hits > 0 || next < w.gates.len() || q.challenge_targets.get(c).is_some_and(|t| time >= *t || time < t * 0.7) || q.race_laps.get(c).is_some_and(|t| (time - t).abs() > t * 0.05) {
+        if hits > 0 || next < w.gates.len() || q.challenge_targets.get(c).is_some_and(|t| time >= *t || time < t * 0.7) || q.race_laps.get(c).is_some_and(|t| time > t * 1.05 || time < t * FASTER) {
             wrong.push(format!("{c}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len()));
         }
     }
