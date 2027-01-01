@@ -84,7 +84,7 @@ impl Motors {
 
     /// what the battery sees, as a share of full power
     pub fn load(&self) -> f32 {
-        self.mean(|u| u.powf(1.5))
+        self.mean(|u| u.powi(3))
     }
 }
 
@@ -167,7 +167,7 @@ impl Drone {
         let stick = Vec3::new(sticks[0], 0.0, -sticks[1]);
         m.turtle = live && !self.on_pad && on.is_some_and(|n| up.dot(n) < OVER) && stick.length() > 0.15;
 
-        let base = motor_rpm_target(thr, ceil) / RPM_FULL;
+        let base = power::rpm_target(thr, ceil) / RPM_FULL;
         let cmd = if !live {
             [0.0; 4]
         } else if m.turtle {
@@ -176,13 +176,13 @@ impl Drone {
         } else if self.on_pad {
             [base; 4]
         } else {
-            let top = motor_rpm_target(1.0, ceil) / RPM_FULL;
+            let top = power::rpm_target(1.0, ceil) / RPM_FULL;
             let quick = (tau / PUSH).max(FASTEST);
             let gain = RATE_GAIN / quick;
             let want = self.wanted_rates(sticks, rate, gain);
             let acc = (want - self.spin) * gain + want * air_drag(base);
             // with little throttle there is little to turn with
-            let hover = 0.9 * ((spec.mass * G / spec.max_thrust).sqrt() - IDLE) / (1.0 - IDLE);
+            let hover = 0.9 * power::hover_stick(spec, NOMINAL_V);
             let much = if self.mot.airmode && self.mot.up { 1.0 } else { (thr / hover).powi(2).clamp(SHIFT_IDLE, 1.0) };
             let most = Vec3::new(SHIFT, SHIFT_YAW, SHIFT) * much;
             let to = mix(base, top, (acc / grip_of(spec)).clamp(-most, most), self.mot.airmode && self.mot.up);
@@ -198,10 +198,12 @@ impl Drone {
         m.seen = self.rpm;
     }
 
-    /// Turn the body for one step. `power`: what is left of the thrust with
-    /// this pack and these props.
-    pub fn turn(&mut self, dt: f32, sticks: [f32; 3], power: f32, spec: &DroneSpec) {
-        let full = grip_of(spec) * power;
+    /// Turn the body for one step. `props`: what damage leaves of the thrust.
+    pub fn turn(&mut self, dt: f32, sticks: [f32; 3], props: f32, spec: &DroneSpec) {
+        // (the same for every size, whatever its motors are rated for: this is
+        // what the rates and the angle mode are tuned for)
+        let full = grip_of(spec) * (props * (self.pack_v / NOMINAL_V).powi(2));
+        let power = props * (self.pack_v / spec.rated_v).powi(2);
         let mut acc = Vec3::ZERO;
         for (t, u) in TURNS.iter().zip(self.mot.u) {
             acc += *t * (0.25 * u * u);
@@ -289,12 +291,12 @@ mod tests {
     }
     fn hover(class: usize) -> f32 {
         let s = &DRONE_SPECS[class];
-        ((s.mass * G / s.max_thrust).sqrt() * 22.2 / 25.0 - IDLE) / (1.0 - IDLE)
+        power::hover_stick(s, 25.0)
     }
     fn quad(class: usize, y: f32, thr: f32) -> Drone {
         let mut d = Drone::new();
         (d.class, d.on_pad, d.pos) = (class, false, Vec3::new(300.0, y, 300.0));
-        d.rpm = motor_rpm_target(thr, 1.0);
+        d.rpm = power::rpm_target(thr, 1.0);
         d
     }
     fn on_ground(class: usize) -> Drone {
@@ -387,7 +389,7 @@ mod tests {
                 assert!(idle > 0.001 && idle < 0.15, "class {c} axis {axis}: idling motors turn almost nothing, {idle}");
                 let mut last = f32::INFINITY;
                 // the angle turned in the first 150 ms would do as well
-                for t in [0.05, 0.1, 0.2, 0.3, hover(c)] {
+                for t in [0.15, 0.3, 0.6, 0.9, 1.0].map(|k| k * hover(c)) {
                     let (ms, _) = respond(c, axis, t, false);
                     assert!(ms <= last + 3.0, "class {c} axis {axis}: {ms} ms at {t}, {last} with less");
                     last = ms;
@@ -597,7 +599,7 @@ mod tests {
         assert!(used(1.0) > 1.2 * used(0.0), "{} {}", used(1.0), used(0.0));
         let turned = |soc: f32, damaged: bool| {
             let mut d = quad(c, 150.0, hover(c));
-            (d.soc, d.damaged, d.pack_v) = (soc, damaged, 19.2 + 6.0 * soc);
+            (d.soc, d.damaged, d.pack_v) = (soc, damaged, power::rest_v(soc));
             fly(&mut d, &t, 240.0, 0.03, |_, _| [0.0, 1.0, 0.0, 1.0]);
             d.spin.z.abs()
         };

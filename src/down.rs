@@ -282,7 +282,7 @@ impl Drone {
             // the stick is up, but nothing hears it
             self.thr_cmd = 0.0;
         }
-        let push = spec.max_thrust / (spec.mass * G) * (motor_rpm_target(self.thr_cmd, 1.0) / RPM_FULL).powi(2);
+        let push = spec.max_thrust / (spec.mass * G) * (power::rpm_target(self.thr_cmd, 1.0) / RPM_FULL * NOMINAL_V / spec.rated_v).powi(2);
         let tries = runs && (self.mot.turtle || push > 1.4);
         let level = (self.rot * Vec3::Y).y;
         if self.pos.distance(d.try_at) > 0.7 {

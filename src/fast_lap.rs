@@ -230,6 +230,8 @@ struct Flight {
     /// sample it was at when something went wrong
     at: usize,
     top: f32,
+    /// share of the pack it took
+    used: f32,
 }
 
 /// Fly the line with the sticks, through the game's physics and its wind.
@@ -267,24 +269,23 @@ fn fly(c: &mut Course, l: &Line, p: &Pace, drag: f32) -> Flight {
         let moved = (axis(last.conjugate() * q) / dt).clamp_length_max(8.0);
         last = q;
         let turn = axis(d.rot.conjugate() * q) * 16.0 + moved * 0.6;
-        let volts = (d.pack_v / 22.2).max(0.5);
+        let volts = (d.pack_v / spec.rated_v).max(0.5);
         let rpm = (f.dot(d.up()).max(0.0) * spec.mass / spec.max_thrust).sqrt() / volts;
-        let idle = RPM_IDLE / RPM_FULL;
-        let st = [turn.x / (RATE_PITCH * rate[1]), -turn.z / (RATE_ROLL * rate[0]), turn.y / (RATE_YAW * rate[2]), (rpm - idle) / (1.0 - idle)];
+        let st = [turn.x / (RATE_PITCH * rate[1]), -turn.z / (RATE_ROLL * rate[0]), turn.y / (RATE_YAW * rate[2]), power::stick(power::above_idle(rpm))];
         let st = [st[0].clamp(-1.0, 1.0), st[1].clamp(-1.0, 1.0), st[2].clamp(-1.0, 1.0), st[3].clamp(0.0, 1.0)];
         s.frame(w, dt, st, 1.0, rate);
         top = top.max(s.d.vel.length());
         let missed = w.gates.get(s.d.next).is_some_and(|_| i > (2 * s.d.next + 2) * FINE + FINE / 2);
         if s.d.crash_t > 0.0 || s.d.ev_bump || missed {
-            return Flight { time: s.d.race_t, clean: false, at: i, top };
+            return Flight { time: s.d.race_t, clean: false, at: i, top, used: 1.0 - s.d.soc };
         }
     }
-    Flight { time: s.d.race_t, clean: s.d.finished, at: i, top }
+    Flight { time: s.d.race_t, clean: s.d.finished, at: i, top, used: 1.0 - s.d.soc }
 }
 
 /// Where the demo pilot is half way to each gate: that way is free.
-fn demo_way(w: &mut World) -> (Vec3, Vec<Vec3>, f32, usize) {
-    let mut s = Sim::new(0, w);
+fn demo_way(who: usize, w: &mut World) -> (Vec3, Vec<Vec3>, f32, usize) {
+    let mut s = Sim::new(who, w);
     s.wait(w);
     let start = s.d.pos;
     let (mut pitch, mut legs, mut leg, mut stuck) = (0.0, Vec::new(), vec![start], 0.0);
@@ -316,11 +317,17 @@ fn demo_way(w: &mut World) -> (Vec3, Vec<Vec3>, f32, usize) {
     (start, mid, s.d.race_t, done)
 }
 
-/// One course: `F world/course: ...` with all the numbers of docs/MEDALS.md.
+/// One course. A line that begins on the way of the smallest may be one that
+/// can't be flown, then on that of another size.
 fn course(world: &str, name: &str) -> f32 {
+    [0, 14, 2].into_iter().map(|who| course_from(who, world, name)).find(|t| *t > 0.0).unwrap_or(0.0)
+}
+
+/// `F world/course: ...` with all the numbers of docs/MEDALS.md.
+fn course_from(who: usize, world: &str, name: &str) -> f32 {
     let mut w = load(world, Some(name));
     let way: f32 = w.gates.windows(2).map(|g| g[0].c.distance(g[1].c)).sum();
-    let (start, mid, demo, done) = demo_way(&mut w);
+    let (start, mid, demo, done) = demo_way(who, &mut w);
     let bars = w.gates.iter().flat_map(|g| g.bars(&w.terr)).collect();
     w.obs.iter_mut().for_each(|o| o.restore());
     let room = bots::Room::new(&wing::Scene { gates: &[], terr: &w.terr, landmarks: &w.lm, structs: &w.structs, obstacles: &w.obs });
@@ -363,8 +370,8 @@ fn course(world: &str, name: &str) -> f32 {
             }
         }
     }
-    let (t, top) = flown.map_or((0.0, 0.0), |f| (f.time, f.top));
-    println!("F {world}/{name}: way {way:.0} gates {} demo {demo:.1} ({done}) best {best:.1} flown {t:.1} top {top:.1} tries {tries} bots {} bad {bad:.1}", c.w.gates.len(), as_bot.join(" "));
+    let (t, top, used) = flown.map_or((0.0, 0.0, 0.0), |f| (f.time, f.top, f.used));
+    println!("F {world}/{name}: way {way:.0} gates {} demo {demo:.1} ({done}) best {best:.1} flown {t:.1} top {top:.1} pack {:.0}% tries {tries} bots {} bad {bad:.1}", c.w.gates.len(), used * 100.0, as_bot.join(" "));
     t
 }
 

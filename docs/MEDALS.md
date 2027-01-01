@@ -44,6 +44,10 @@ No time is shorter than the one that was there before (6.9 to 21.2 s for every
 race), so nobody loses a medal. The five races of Gravel Canyon had times of
 their own already and keep them.
 
+The motors and packs of the quads became more real after that (docs/DRONES.md).
+All laps were flown again: the fastest ones took 0.91 to 1.05 times as long as written here, in the
+middle 0.995, so the medals stayed.
+
 ## Again after a change
 
 After a change of the physics, a course or the drone of new players:
