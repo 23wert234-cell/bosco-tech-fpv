@@ -180,8 +180,7 @@ impl Rice {
         Some((u >> 1) as i32 ^ -((u & 1) as i32))
     }
 
-    /// The other way round, for `src/solid_maps.rs`.
-    #[cfg(test)]
+    /// The other way round, for the game's `src/solid_make.rs`.
     #[allow(dead_code)]
     pub fn write(&mut self, v: i32, bit: &mut dyn FnMut(u32)) {
         let u = (v << 1 ^ v >> 31) as u32;

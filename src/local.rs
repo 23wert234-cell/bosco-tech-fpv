@@ -48,6 +48,15 @@ impl Local {
         Self::of(MINI, World::new(seed).with_bots(bots + 1, level).on_arena(at))
     }
 
+    pub fn front(map: &str, bots: usize, level: u8, seed: u64) -> Local {
+        Self::of(FRONT, World::new(seed).with_front_bots(bots + 1, level).on_map(map))
+    }
+
+    /// The ground of this map, which the game has itself.
+    pub fn put_land(&self, map: &str, land: solid::Solid) {
+        self.w.borrow_mut().put_land(map, land);
+    }
+
     #[cfg(test)]
     pub fn kamikaze(map: &str) -> Local {
         Self::of(2, World::new(1).with_targets(maps::rounds).on_map(map))

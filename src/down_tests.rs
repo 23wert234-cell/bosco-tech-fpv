@@ -799,7 +799,7 @@ fn servers_take_light_crashes() {
                 let fell = tell && !real && d.light.all != std::mem::replace(&mut seen, d.light.all);
                 let s = net::state_of(&d, i * 1000 / 60, 1, if fell { net::proto::F_CRASHED } else { 0 }, jump, [0.0; 3]);
                 let s = net::proto::State { flags: if tell { s.flags } else { s.flags & !net::proto::F_CRASHED }, ..s };
-                let a = Around { class: QUAD as u8, round: 1, is_new: false, solid: None, holes: &holes, starts: true };
+                let a = Around { class: QUAD as u8, round: 1, is_new: false, solid: None, holes: &holes, starts: true, homes: &[] };
                 bad.extend(m.step(&s, i * 1000 / 60, &a).map(|f| f as usize));
             }
         }

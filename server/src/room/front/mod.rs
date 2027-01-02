@@ -302,10 +302,11 @@ impl World {
 
     /// For SOLO: the ground of the map, which the game has itself.
     #[allow(dead_code)]
-    pub fn with_land(mut self, land: Solid) -> World {
+    pub fn put_land(&mut self, map: &str, land: Solid) {
         let r = &mut self.rooms[FRONT as usize];
-        r.checks.put(r.vote.current.clone(), land);
-        self
+        if r.vote.current == map {
+            r.checks.put(map.to_string(), land);
+        }
     }
 }
 

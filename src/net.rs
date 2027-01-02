@@ -28,13 +28,20 @@ const AMBER: Color = Color::new(1.0, 0.78, 0.25, 1.0);
 const BOT: Color = Color::new(1.0, 0.84, 0.55, 0.88);
 const GREY: Color = Color::new(0.65, 0.72, 0.80, 1.0);
 
+/// In addresses. FRONT is at home on the Kamikaze server: a proxy that parts
+/// the modes by it needs to know nothing new.
 pub fn mode_name(mode: u8) -> &'static str {
-    ["RACING", "FREESTYLE", "KAMIKAZE", "DOGFIGHT", "MINIGAMES"][mode.min(MINI) as usize]
+    ["RACING", "FREESTYLE", "KAMIKAZE", "DOGFIGHT", "MINIGAMES", "KAMIKAZE"][mode.min(FRONT) as usize]
 }
 
 /// The same for the screen.
 pub fn mode_label(mode: u8) -> &'static str {
-    if mode == MINI { "MINI GAMES" } else { mode_name(mode) }
+    match mode {
+        MINI => "MINI GAMES",
+        2 => "KAMIKAZE CLASSIC",
+        FRONT => "KAMIKAZE FRONT",
+        _ => mode_name(mode),
+    }
 }
 
 /// Address to connect to and `Host` header: a scheme and path are dropped,
@@ -89,6 +96,11 @@ pub struct Profile {
     /// SOLO > MINI GAMES: the arena; an empty one is the first one
     #[serde(default)]
     pub mini: String,
+    /// SOLO > KAMIKAZE FRONT
+    #[serde(default = "eleven")]
+    pub front_bots: usize,
+    #[serde(default)]
+    pub front: String,
     /// aircraft for Dogfight and Kamikaze, and the guns
     #[serde(default)]
     pub loadouts: crate::loadout::Loadouts,
@@ -97,12 +109,16 @@ pub struct Profile {
 fn three() -> usize {
     3
 }
+fn eleven() -> usize {
+    11
+}
 
 impl Profile {
     pub fn load() -> Profile {
-        let new = Profile { name: String::new(), host: String::new(), bots: 3, level: 0, map: String::new(), mini: String::new(), loadouts: Default::default() };
+        let new = Profile { name: String::new(), host: String::new(), bots: 3, level: 0, map: String::new(), mini: String::new(), front_bots: 11, front: String::new(), loadouts: Default::default() };
         let mut p = crate::saves::settings("multiplayer.json", &new, |_| ()).unwrap_or(new);
         (p.bots, p.level) = (p.bots.clamp(1, 7), p.level.min(MIXED));
+        p.front_bots = p.front_bots.clamp(3, 23);
         p.map = p.arena().into();
         p.loadouts = p.loadouts.clamped();
         p.name = clean_text(&p.name, MAX_NAME);
@@ -150,6 +166,37 @@ impl Profile {
             1 => self.bots = 1 + step(self.bots - 1, 7),
             2 => self.level = step(self.level as usize, LEVELS.len()) as u8,
             3 => self.map = maps[step(maps.iter().position(|m| *m == self.arena()).unwrap_or(0), maps.len())].into(),
+            _ => return,
+        }
+        self.save();
+    }
+
+    fn fronts() -> Vec<&'static str> {
+        crate::local::MAPS.into_iter().filter(|m| crate::local::allowed(m, FRONT)).collect()
+    }
+
+    pub fn front_map(&self) -> &'static str {
+        let maps = Self::fronts();
+        maps.iter().find(|m| **m == crate::local::name_now(&self.front)).copied().unwrap_or(maps[0])
+    }
+
+    /// The menu SOLO > KAMIKAZE FRONT.
+    pub fn front_rows(&self) -> Vec<String> {
+        vec![
+            "GO TO THE FRONT".into(),
+            format!("PILOTS          {} AGAINST {}", self.front_bots.div_ceil(2), self.front_bots.div_ceil(2)),
+            format!("LEVEL           {}", LEVELS[self.level as usize]),
+            format!("MAP             {}", crate::pretty_world(self.front_map())),
+        ]
+    }
+
+    pub fn front_turn(&mut self, row: usize, dir: i32) {
+        let step = |i: usize, n: usize| (i as i32 + dir).rem_euclid(n as i32) as usize;
+        let maps = Self::fronts();
+        match row {
+            1 => self.front_bots = 3 + 2 * step((self.front_bots - 3) / 2, 11),
+            2 => self.level = step(self.level as usize, LEVELS.len()) as u8,
+            3 => self.front = maps[step(maps.iter().position(|m| *m == self.front_map()).unwrap_or(0), maps.len())].into(),
             _ => return,
         }
         self.save();
@@ -913,10 +960,13 @@ pub struct Mini {
     pub news: Vec<S2C>,
     /// colour of everybody: that of the team, the pen or the ribbon
     pub tints: Vec<(u16, Color)>,
+    /// FRONT: the field, and who is too far away for a name
+    pub layout: Option<Layout>,
+    pub far: Vec<u16>,
 }
 
 /// A map in the list of a vote.
-fn ballot(map: &str) -> String {
+pub fn ballot(map: &str) -> String {
     crate::pretty_world(map) + if crate::maps::gone(map).is_some() { " (NOT IN THE GAME)" } else { "" }
 }
 
@@ -942,6 +992,21 @@ impl NetClient {
     #[cfg(test)]
     pub fn solo_seed(at: &'static crate::minigames::rules::arena::Arena, bots: usize, level: u8, seed: u64) -> NetClient {
         Self::new(Line::Solo(crate::local::Local::mini(at, bots, level, seed)), "OFFLINE".into(), MINI, "ME", [5; 11])
+    }
+
+    /// FRONT against bots.
+    pub fn solo_front(map: &str, bots: usize, level: u8, name: &str, craft: Craft) -> NetClient {
+        eprintln!("mp: solo front on {map}, {bots} bots, {}", LEVELS[level.min(MIXED) as usize]);
+        Self::new(Line::Solo(crate::local::Local::front(map, bots, level, random())), "OFFLINE".into(), FRONT, name, craft)
+    }
+
+    /// The server that is here has to know the ground of the map.
+    pub fn give_land(&self, land: impl FnOnce() -> Option<crate::local::solid::Solid>) {
+        if let (Some(Line::Solo(l)), FRONT, Some(v)) = (&self.link, self.mode, &self.vote) {
+            if let Some(s) = land() {
+                l.put_land(&v.current, s);
+            }
+        }
     }
 
     /// A Kamikaze room in this program.
@@ -1109,7 +1174,7 @@ impl NetClient {
         match m {
             S2C::Welcome { mode, .. } if mode != self.mode => {
                 eprintln!("mp: put into mode {mode}");
-                self.status = format!("THIS SERVER HAS NO {} YET", mode_label(self.mode));
+                self.status = format!("THIS SERVER HAS NO {} YET{}", mode_label(self.mode), if self.mode == FRONT { ", ONLY CLASSIC" } else { "" });
                 self.link = None;
             }
             S2C::Welcome { id, now, mode, .. } => {
@@ -1268,11 +1333,16 @@ impl NetClient {
             }
             S2C::Targets(l) => self.gone = Some((t, l)),
             S2C::Flights { t, list } => self.flights = Some((t, list.into_iter().map(|(i, f)| (i, flee::Flight::told(f))).collect())),
+            S2C::Blasted { .. } if self.mode == FRONT => {
+                self.unjudged = self.unjudged.saturating_sub(1);
+                self.tell(m);
+            }
             S2C::Blasted { mask, pilots, why } => {
                 self.unjudged = self.unjudged.saturating_sub(1);
                 self.worth = Some(worth(mask, pilots, why)).map(|(s, c)| (s, c, self.time()));
             }
-            S2C::Ball(_) | S2C::Goats { .. } | S2C::Event { .. } => self.tell(m),
+            S2C::Layout(l) => self.mini.layout = Some(l),
+            S2C::Ball(_) | S2C::Goats { .. } | S2C::Event { .. } | S2C::Things { .. } | S2C::Front { .. } | S2C::Go { .. } | S2C::Link { .. } | S2C::Down { .. } => self.tell(m),
             S2C::Pings(l) => {
                 for (id, ms) in l {
                     if let Some(p) = self.peers.get_mut(&id) {
@@ -1295,6 +1365,16 @@ impl NetClient {
     pub fn map_to_load(&self) -> Option<&str> {
         let v = self.vote.as_ref().filter(|_| self.online())?;
         (!self.on_map()).then_some(&v.current)
+    }
+
+    /// The server let us in, and its map is loaded.
+    pub fn is_ready(&self) -> bool {
+        self.online() && self.on_map()
+    }
+
+    /// The clock of `start_in`, s.
+    pub fn seconds(&self) -> f64 {
+        self.time()
     }
 
     fn on_map(&self) -> bool {
@@ -1373,7 +1453,7 @@ impl NetClient {
 
     /// Between two rounds of a fight: the vote is open without TAB.
     pub fn voting(&self) -> bool {
-        matches!(self.mode, 2 | 3) && self.online() && self.race.1 == P_RESULTS
+        matches!(self.mode, 2 | 3 | FRONT) && self.online() && self.race.1 == P_RESULTS
     }
 
     /// The server's bots are flown in this game.
@@ -1700,7 +1780,7 @@ impl NetClient {
         if taken.is_some() {
             all.sort_by(|a, b| a.2.pos.distance_squared(from).total_cmp(&b.2.pos.distance_squared(from)));
         }
-        for (id, p, pose) in all {
+        for (id, p, pose) in all.into_iter().filter(|a| !self.mini.far.contains(&a.0)) {
             let dist = pose.pos.distance(from);
             let a = (1.15 - dist / 700.0).clamp(0.0, 0.9);
             if a <= 0.0 {
@@ -1945,13 +2025,14 @@ impl NetClient {
             }
         };
         // in a dogfight the scores matter, not where the others are
-        let fight = self.mode == 3 || mini;
-        let place = |id: u16| if mini { self.mini.scores.iter().position(|s| s.id == id) } else { self.standings.iter().position(|s| s.id == id) };
+        let sides = self.mode == FRONT && self.online();
+        let fight = self.mode == 3 || mini || sides;
+        let place = |id: u16| if mini || sides { self.mini.scores.iter().position(|s| s.id == id) } else { self.standings.iter().position(|s| s.id == id) };
         let score = |id: u16| match self.mini.scores.iter().find(|s| s.id == id) {
             Some(s) => (s.score.to_string(), s.best.to_string()),
             None => place(id).map_or(("0".into(), "0".into()), |i| (self.standings[i].n.to_string(), self.standings[i].time.to_string())),
         };
-        row(hy, 14.0, GREY, ["PILOT", if mini { "POINTS" } else if fight { "KILLS" } else { "DIST" }, if mini { "BEST" } else if fight { "DEATHS" } else { "ALT" }, "STATUS", "AIRCRAFT", if self.is_solo() { "LEVEL" } else if self.bots.is_empty() { "PING" } else { "PING/LEVEL" }]);
+        row(hy, 14.0, GREY, ["PILOT", if mini || sides { "POINTS" } else if fight { "KILLS" } else { "DIST" }, if mini { "BEST" } else if sides { "HITS" } else if fight { "DEATHS" } else { "ALT" }, "STATUS", "AIRCRAFT", if self.is_solo() { "LEVEL" } else if self.bots.is_empty() { "PING" } else { "PING/LEVEL" }]);
         let line = Color::new(1.0, 1.0, 1.0, 0.16);
         draw_line(px + 14.0, hy + 6.0, px + pw - 14.0, hy + 6.0, 1.0, line);
         let alt = |p: Vec3| format!("{:.0} m", (p.y - terr.floor(p)).max(0.0));

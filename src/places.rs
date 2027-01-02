@@ -937,12 +937,10 @@ struct Build {
     fine: Vec<[u32; 3]>,
     /// what is square and lies along the axes, corner to corner: thin walls
     /// for the server, see `solid_columns`
-    #[cfg(test)]
     boxes: Vec<(Vec3, Vec3)>,
 }
 
 impl Build {
-    #[cfg(test)]
     fn boxed(&mut self, o: Vec3, sides: [Vec3; 3]) {
         if sides.iter().all(|s| s.abs().max_element() > s.length() - 1e-3) {
             let e = o + sides[0] + sides[1] + sides[2];
@@ -2392,7 +2390,6 @@ pub fn bloom(x: f32, z: f32) -> Option<[f32; 3]> {
 
 /// The wide grid for those who know no finer ground, such as the server: its
 /// corners are lowered until it is nowhere above the ground of the game.
-#[cfg(test)]
 pub fn grid_below() -> Option<Vec<f32>> {
     with(|p| {
         let near = p.plan.relief.near.as_deref()?;
@@ -4283,8 +4280,7 @@ impl Field {
     }
 }
 
-/// For the server's copy of the map (src/solid_maps.rs).
-#[cfg(test)]
+/// For the server's copy of the map (src/solid_make.rs).
 pub mod solid_columns {
     use super::*;
 
