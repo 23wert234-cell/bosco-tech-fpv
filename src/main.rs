@@ -19226,7 +19226,8 @@ async fn main() {
                 let msg = if drone.soc <= 0.0 { "B A T T E R Y  E M P T Y" } else { "L O W  V O L T A G E" };
                 let tw = measure_text(msg, None, 34, 1.0).width;
                 hud_text(msg, (sw - tw) / 2.0, sh * 0.63, 34.0, Color::new(1.0, 0.30, 0.25, 1.0));
-            } else if lq < 35 && blink {
+            } else if lq < 35 && blink && !front_on {
+                // (a FRONT says itself what is wrong with the link)
                 let msg = "R S S I  L O W";
                 let tw = measure_text(msg, None, 34, 1.0).width;
                 hud_text(msg, (sw - tw) / 2.0, sh * 0.80, 34.0, Color::new(1.0, 0.30, 0.25, 1.0));

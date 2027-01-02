@@ -490,7 +490,7 @@ Nets and cages hold a blast, their backs are open. With REDUCED FLASHES on (OPTI
 warning blinks. All
 rules: [docs/FRONT.md](docs/FRONT.md).
 
-![Kamikaze before, and the Front: under a net, next to a jammer, a convoy, trenches, the end of a round](docs/pr/front.jpg)
+![Kamikaze before, and the Front: under a net, next to a jammer, a supply truck, trenches, the end of a round](docs/pr/front.jpg)
 
 **Loadout.** DRONE > DOGFIGHT LOADOUT (or the last row of SOLO > DOGFIGHT) keeps an
 aircraft of its own for Dogfight, KAMIKAZE LOADOUT another for Kamikaze. USE GARAGE DRONE, the
