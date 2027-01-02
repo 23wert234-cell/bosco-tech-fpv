@@ -73,7 +73,7 @@ fn round(map: &str, seed: u64, level: u8, more: bool) -> Round {
 fn rounds_of_bots_end_and_both_sides_win() {
     let mut won = [0; 4];
     let all: Vec<&str> = votes::MAPS.into_iter().filter(|m| votes::allowed(m, FRONT)).collect();
-    let some = ["OldForge", "DryKiln", "QuarryWorks", "Petra"];
+    let some = ["OldForge", "DryKiln", "QuarryWorks", "RedLode"];
     let maps = if std::env::var("ROUNDS").is_ok() { &all[..] } else { &some };
     let n = std::env::var("ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(3);
     for m in maps {

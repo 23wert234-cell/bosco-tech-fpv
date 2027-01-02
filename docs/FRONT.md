@@ -19,7 +19,8 @@ fill up both (`MP_FRONT_BOTS`, 12 pilots together) and make way for people.
 
 The field is 300 m long and as wide as the land allows, laid by the server over flat and free
 ground around the pad of the map. It is told in LAYOUT, so all see the same. Which side gets which
-end is drawn by lot for each round. BlockWorld has no Front, its ground is not the same for all.
+end is drawn by lot for each round. BlockWorld has no Front, its ground is not the same for
+all, and neither have maps of real places (Paris, Petra, Landwasser, Étretat, Rüdersdorf).
 
 | Thing, for each side | | push |
 |---|---|---|

@@ -13203,6 +13203,7 @@ async fn main() {
     // dev hook: park the drone in front of gate N to inspect gate shapes
     let gate_shot: Option<usize> = hook::var("BOSCO_GATESHOT").ok().and_then(|v| v.parse().ok());
     // dev hook: dump a screenshot at the moment of finishing
+    let rush: u32 = hook::var("BOSCO_RUSH").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let finish_shot: Option<String> = hook::var("BOSCO_SHOT_ON_FINISH").ok();
     let mut menu = hook::var("BOSCO_NOMENU").is_err();
     // true while the menu was opened from a live race (pause -> Q): ESC on
@@ -13997,6 +13998,10 @@ async fn main() {
             // before the first words to the server, which tell it
             mp.set_profile(&mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt), mp_profile.loadouts.arms());
             mp.poll(if paused && mp.is_solo() { 0.0 } else { dt });
+            // dev hook: BOSCO_RUSH=<n> lets so much more time pass in SOLO
+            if mp.is_solo() {
+                (0..rush).for_each(|_| mp.poll(dt));
+            }
             let wanted = mp.map_to_load().map(|m| worlds.iter().position(|w| w.world == m).ok_or(m));
             if let Some(Err(m)) = wanted {
                 mp_notice_txt = maps::gone(m).map(|t| t + touch::say("  -  TAP LIST TO VOTE FOR ANOTHER MAP", "  -  HOLD [TAB] TO VOTE FOR ANOTHER MAP")).unwrap_or_else(|| format!("UPDATE THE GAME TO FLY ON {}", m.to_uppercase()));
@@ -19066,10 +19071,6 @@ async fn main() {
                 if !overlay || menu || is_key_down(KeyCode::Tab) {
                     scale::ui();
                     mp.draw_results();
-                    if front_on {
-                        front.draw_results(mp);
-                        want_finish_shot |= finish_shot.is_some() && mp.moment().3 == net::proto::P_RESULTS && mp.vote.is_some() && frame % 20 == 0;
-                    }
                     scale::osd();
                 }
                 let extra_txt = if mp_mode == 2 && !kami_targets.is_empty() {
@@ -19750,6 +19751,13 @@ async fn main() {
                 mp.draw_tab_list(&cur_pal.world, &drone, &terrain);
                 scale::osd();
             }
+        }
+        // over the flight display, which goes on behind it
+        if let Some(mp) = mp_client.as_ref().filter(|_| front_on && !menu && !overlay) {
+            scale::ui();
+            front.draw_results(mp);
+            scale::osd();
+            want_finish_shot |= finish_shot.is_some() && mp.moment().3 == net::proto::P_RESULTS && mp.vote.is_some() && frame % 6 == 0;
         }
         if menu && menu_sub == 14 {
             // Betaflight-style live full-screen OSD Layout Editor
