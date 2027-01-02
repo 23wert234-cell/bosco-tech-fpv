@@ -2458,6 +2458,44 @@ mod tests {
         }
     }
 
+    /// AUTO SHOOT: in a round, at who can be hit, and never while oneself is
+    /// protected or the guns are not one's own.
+    #[test]
+    fn the_guns_fire_by_themselves_only_in_a_round() {
+        let terr = Terrain { h: vec![0.0; 161 * 161] };
+        let sc = crate::wing::Scene { gates: &[], terr: &terr, landmarks: &[], structs: &[], obstacles: &[] };
+        let mut c = joined(3);
+        c.loaded("ParisSeine", &[]);
+        c.message(1.0, S2C::Player { id: 9, name: "ACE".into(), craft: [5; 11], arms: None });
+        let mut d = Drone::new();
+        (d.class, d.pos, d.rot) = (5, vec3(0.0, 20.0, 0.0), Quat::IDENTITY);
+        let there = Pose { pos: d.pos + pvp::gun_dir(&d, 1) * 30.0, rot: Quat::IDENTITY, vel: Vec3::ZERO, rpm: 0.0, ctl: Vec3::ZERO, flags: 0, jump: 0 };
+        // heat of the guns after two thirds of a second
+        let shoots = |c: &mut NetClient, flags: u8, trigger: Option<bool>, auto: bool| {
+            let mut p = pvp::Pvp::silent();
+            c.peers.get_mut(&9).unwrap().now = Some(Pose { flags, ..there });
+            (0..40).for_each(|_| _ = p.step(c, &d, 1, trigger, auto, &sc, 1.0 / 60.0, 0.0));
+            p.heat() > 0.0
+        };
+        let round = |c: &mut NetClient, phase| c.message(2.0, S2C::Race { round: 1, phase, at: 5000 });
+        for phase in [P_WAIT, P_COUNTDOWN, P_RESULTS] {
+            round(&mut c, phase);
+            assert!(!shoots(&mut c, 0, Some(false), true) && shoots(&mut c, 0, Some(true), true), "phase {phase}");
+        }
+        round(&mut c, P_RUNNING);
+        assert!(shoots(&mut c, 0, Some(false), true));
+        assert!(!shoots(&mut c, 0, Some(false), false), "no radio, or OFF");
+        assert!(!shoots(&mut c, 0, None, true), "crashed, in the menu or looking on");
+        assert!(!shoots(&mut c, F_CRASHED, Some(false), true), "a wreck");
+        for (own, other) in [((100, V_SAFE), (100, 0)), ((100, 0), (100, V_SAFE)), ((100, 0), (0, V_DOWN))] {
+            c.message(3.0, S2C::Vitals(vec![(7, own.0, own.1), (9, other.0, other.1)]));
+            assert!(!shoots(&mut c, 0, Some(false), true), "{own:?} {other:?}");
+            assert!(shoots(&mut c, 0, Some(true), true), "one's own finger always");
+        }
+        c.message(4.0, S2C::Vitals(vec![(7, 100, 0), (9, 100, 0)]));
+        assert!(shoots(&mut c, 0, Some(false), true));
+    }
+
     #[test]
     fn a_vote_is_gone_with_the_connection() {
         let mut c = joined(1);

@@ -443,6 +443,16 @@ touch controls have a FIRE button.
 - The usual gun: 10 shots a second reach 250 m. A hit takes 10 of 100 health, less beyond
   100 m. Hot guns spread, and lock for 3 seconds after 2 seconds of steady fire:
   shoot in bursts.
+- **AUTO SHOOT**: while an FPV radio steers, the guns fire by themselves when they point
+  at an opponent who is in range, in sight and can be hit. AUTO stands beside the heat
+  of the guns then. It doesn't help you aim: you point the drone, and the spread is the
+  same. It waits 0.15 s before a burst, pauses before the guns lock, and holds fire
+  while you are protected. In tests on the same flights it did about the damage of a
+  pilot with a button. OPTIONS > CONTROLS > AUTO SHOOT switches it off. With a gamepad,
+  keys or touch sticks you shoot yourself.
+- The fire button works beside it. On a radio it may be a switch: one that is left on
+  fires until the guns lock, and again only after it was off. The same goes for one
+  that is on when you start or come back.
 - After a respawn you are protected for 3 seconds in the air, until your first
   shot. If you crash or leave with damage, the pilot who hit you
   last gets the kill, however long ago that was.

@@ -78,6 +78,7 @@ mod spawn;
 mod touch;
 #[cfg(not(target_arch = "wasm32"))]
 mod tour;
+mod trigger;
 use editor::shelf;
 use places::solid;
 mod voxel;
@@ -2053,6 +2054,8 @@ static PAD_OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize
 /// 32-bit live controller button bitmask (populated from Linux jsdev button
 /// events and Windows winmm `dwButtons` so any pad button can bind actions).
 static PAD_BTNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// what steers is a radio by its name, however it was calibrated
+static PAD_RADIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn first_pressed_btn(edge_mask: u32) -> Option<u8> {
     (edge_mask != 0).then(|| edge_mask.trailing_zeros() as u8)
@@ -2432,6 +2435,9 @@ struct Opts {
     /// look for a new version now and then while the menu is open
     #[serde(default = "default_true")]
     update_check: bool,
+    /// the guns of a Dogfight fire by themselves while a radio steers
+    #[serde(default = "default_true")]
+    auto_shoot: bool,
 }
 
 pub const RT_QUALITY_NAMES: [&str; 5] = ["OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"];
@@ -2780,6 +2786,7 @@ fn opts_defaults() -> Opts {
         osd_layout: osd_layout_defaults(),
         boom: boom::Prefs::default(),
         update_check: true,
+        auto_shoot: true,
     }
 }
 
@@ -12728,6 +12735,7 @@ async fn main() {
     let mut set_batt_sim = od.batt_sim;
     let mut set_goggle = od.goggle;
     let mut set_update_check = od.update_check;
+    let mut set_auto_shoot = od.auto_shoot;
     let mut set_drone_class = od.drone_class.min(DRONE_SPECS.len() - 1);
     let mut set_drone_build = od.drone_build.clamped();
     let mut set_only_light = od.only_light;
@@ -12856,6 +12864,7 @@ async fn main() {
         set_batt_sim = o.batt_sim;
         set_goggle = o.goggle;
         set_update_check = o.update_check;
+        set_auto_shoot = o.auto_shoot;
         set_drone_class = o.drone_class.min(DRONE_SPECS.len() - 1);
         set_drone_build = o.drone_build.clamped();
         set_only_light = o.only_light;
@@ -12956,6 +12965,7 @@ async fn main() {
                 osd_layout,
                 boom: boom::prefs(),
                 update_check: set_update_check,
+                auto_shoot: set_auto_shoot,
                 version: OPTIONS_VERSION,
             }
         };
@@ -12972,7 +12982,7 @@ async fn main() {
             (set_tod, set_night) = (o.time_of_day, o.time_of_day == 5);
             (set_gfx, set_rscale, set_rt, set_rt_auto, own_light) = (o.gfx_preset, o.rscale, o.rt, o.rt_auto == Some(true), o.own_light);
             (set_foliage, set_grass, set_water, set_post, set_vdist) = (o.foliage_q, o.grass_q, o.water_q, o.post_fx, o.view_dist);
-            (set_fps, set_vsync, set_replay, set_update_check) = (o.fps_cap, o.vsync, o.replay_buf, o.update_check);
+            (set_fps, set_vsync, set_replay, set_update_check, set_auto_shoot) = (o.fps_cap, o.vsync, o.replay_buf, o.update_check, o.auto_shoot);
             (set_prop_dmg, set_after_crash, set_crash_replay, set_batt_sim) = (o.prop_dmg, o.after_crash, o.crash_replay, o.batt_sim);
             (set_drone_class, set_drone_build, set_cam_tilt, set_only_light) = (o.drone_class, o.drone_build, o.cam_tilt, o.only_light);
             (set_ui_size, set_osd_size) = (o.ui_size, o.osd_size);
@@ -16142,11 +16152,14 @@ async fn main() {
         }
         if let Some(mp) = mp_client.as_mut().filter(|_| mp_mode == 3 && !paused) {
             let ready = !menu && !overlay && cal_phase == 0 && !photo && !spectate && drone.crash_t <= 0.0;
-            let held = is_key_down(key_from_code(binds.fire)) || touch::fire() || pad_btn_pressed(pad_btns_now, pad_binds.fire) || pvp.demo(&mut drone, mp, set_cam_tilt, dt);
+            let radio = trigger::radio();
+            let button = pad_btn_pressed(pad_btns_now, pad_binds.fire);
+            let button = if radio { pvp.radio_button(button, ready) } else { button };
+            let held = is_key_down(key_from_code(binds.fire)) || touch::fire() || button || pvp.demo(&mut drone, mp, set_cam_tilt, dt);
             let sc = wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles };
             let air = (WIND_PRESET_MULT[wind_preset], gust_exposure(cur_pal.kind));
             crew.run(mp, &drone, set_cam_tilt, menu, wing::Scene { gates: &gates, ..sc }, &water, air, None, dt);
-            if let Some(by) = pvp.step(mp, &drone, set_cam_tilt, ready.then_some(held), &sc, dt, mv * v_crash) {
+            if let Some(by) = pvp.step(mp, &drone, set_cam_tilt, ready.then_some(held), radio && set_auto_shoot, &sc, dt, mv * v_crash) {
                 drone.crash(28.0, Vec3::Y);
                 drone.damaged = false;
                 mp_notice_txt = format!("SHOT DOWN BY {by}");
@@ -22059,6 +22072,20 @@ mod crash_cam_tests {
         assert!(o.crash_replay);
         o.crash_replay = false;
         assert!(!serde_json::from_str::<Opts>(&serde_json::to_string(&o).unwrap()).unwrap().crash_replay);
+    }
+
+    /// Options from before AUTO SHOOT: with a radio.
+    #[test]
+    fn auto_shoot_in_the_options_file() {
+        let pace = pace::Pace::default();
+        let around = pages::Around { online: true, pace: &pace, calibrated: false, place: None };
+        let mut v = serde_json::to_value(opts_defaults()).unwrap();
+        assert_eq!(v.as_object_mut().unwrap().remove("auto_shoot"), Some(true.into()));
+        let mut o: Opts = serde_json::from_value(v).unwrap();
+        assert_eq!(o.value(pages::Set::AutoShoot, &around), "WITH A RADIO");
+        o.turn(pages::Set::AutoShoot, 1, true);
+        let o: Opts = serde_json::from_str(&serde_json::to_string(&o).unwrap()).unwrap();
+        assert_eq!(o.value(pages::Set::AutoShoot, &around), "OFF");
     }
 
     #[test]

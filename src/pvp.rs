@@ -4,6 +4,7 @@
 use super::*;
 use crate::loadout::{look, tracer_color};
 use crate::net::{proto::*, NetClient, PEER_SCALE};
+use crate::trigger::{self, Auto, Switch};
 use crate::wing::Scene;
 use macroquad::audio::{load_sound_from_bytes, play_sound, PlaySoundParams, Sound};
 
@@ -107,6 +108,12 @@ pub struct Pvp {
     /// where the guns point
     aim: Vec3,
     spawn: Option<Vec3>,
+    auto: Auto,
+    /// AUTO SHOOT is on and a radio steers
+    is_auto: bool,
+    switch: Switch,
+    /// s others have been in their menu, unhurt
+    away: std::collections::HashMap<u16, f32>,
     is_demo: bool,
     /// the way of a shot as it is drawn, 1 in the game (see range.rs)
     way: f32,
@@ -322,9 +329,13 @@ impl Pvp {
             hurt: Vec::new(),
             aim: Vec3::ZERO,
             spawn: None,
+            auto: Auto::default(),
+            is_auto: false,
+            switch: Switch::default(),
+            away: Default::default(),
             is_demo: crate::hook::var_os("BOSCO_DEMO").is_some(),
             way: 1.0,
-            shot_snd: Vec::new(),
+            shot_snd: vec![None],
             hit_snd: None,
         }
     }
@@ -392,6 +403,8 @@ impl Pvp {
         self.spawn = Some(d.pos);
         self.guns = Guns::default();
         self.hurt.clear();
+        self.auto.start();
+        self.switch.step(true, false, false);
     }
 
     /// Dev hook BOSCO_DEMO: circles above the starting place, turns to the
@@ -440,9 +453,16 @@ impl Pvp {
         self.part(muzzle, vel, 0.05, (0.05 * size, 0.1 * size), Color::new(1.0, 0.85, 0.5, 0.9), 0.0);
     }
 
+    /// The fire button of a radio: is it pressed, or only a switch that lies so?
+    pub fn radio_button(&mut self, held: bool, ready: bool) -> bool {
+        self.switch.step(held, ready, self.guns.jammed)
+    }
+
     /// Everything for one frame. `trigger` is None while no shots are
-    /// possible. Returns who shot us down, once.
-    pub fn step(&mut self, mp: &mut NetClient, d: &Drone, tilt: usize, trigger: Option<bool>, sc: &Scene, dt: f32, vol: f32) -> Option<String> {
+    /// possible; with `auto` they also fire by themselves. Returns who shot us
+    /// down, once.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(&mut self, mp: &mut NetClient, d: &Drone, tilt: usize, trigger: Option<bool>, auto: bool, sc: &Scene, dt: f32, vol: f32) -> Option<String> {
         let dir = gun_dir(d, tilt);
         let kind = mp.my_gun();
         let g = gun(kind);
@@ -454,8 +474,19 @@ impl Pvp {
                 play_sound(s, PlaySoundParams { looped: false, volume: v * vol });
             }
         };
-        if self.guns.step(trigger == Some(true), dt) {
-            let there = |p: &net::Peer| p.now.filter(|n| n.flags & F_CRASHED == 0).map(|n| n.pos);
+        let there = |p: &net::Peer| p.now.filter(|n| n.flags & F_CRASHED == 0).map(|n| n.pos);
+        self.is_auto = auto;
+        self.away.retain(|id, _| mp.peers.contains_key(id));
+        for (&id, p) in &mp.peers {
+            let t = self.away.entry(id).or_default();
+            *t = if p.now.is_some_and(|n| n.flags & F_MENU != 0) { *t + dt } else { 0.0 };
+        }
+        let aimed = auto && trigger.is_some() && mp.fighting() && {
+            let all: Vec<_> = mp.peers.iter().filter_map(|(&id, p)| Some((id, there(p)?, p.class))).collect();
+            trigger::aimed(sc, &self.guns, d.pos, dir, d.up(), free, &all, |id| trigger::fair(mp.vital(id), self.away[&id]))
+        };
+        let own = self.auto.step(&self.guns, aimed, mp.vital(mp.id).1 & V_SAFE != 0, dt);
+        if self.guns.step(trigger == Some(true) || own, dt) {
             let ends = self.volley(d.pos, dir, d.up(), |dir| {
                 let peers = mp.peers.iter().filter_map(|(&id, p)| Some((id, there(p)?, p.class)));
                 (ray(sc, d.pos, dir, g.range), peers)
@@ -499,6 +530,7 @@ impl Pvp {
                         self.mark = (0.25, false);
                         play(self.hit_snd.as_ref(), 0.6);
                     }
+                    self.away.remove(&victim);
                     if victim == mp.id {
                         self.hurt.push((from.into(), 0.0));
                         play(self.hit_snd.as_ref(), 0.35);
@@ -549,6 +581,11 @@ impl Pvp {
 
     fn sound(&self, kind: u8) -> Option<&Sound> {
         self.shot_snd.get(kind as usize).or(self.shot_snd.first())?.as_ref()
+    }
+
+    #[cfg(test)]
+    pub fn heat(&self) -> f32 {
+        self.guns.heat
     }
 
     /// A single shot to listen to.
@@ -716,13 +753,18 @@ impl Pvp {
         bar(x, y, 200.0, 9.0, hp as f32 / HP_FULL, health_col(hp));
         heat_bar(x, y + 15.0, 200.0, &self.guns);
         hud_text(&hp.to_string(), x + 208.0, y + 10.0, 18.0, health_col(hp));
+        if self.is_auto {
+            hud_text("AUTO", x - 44.0, y + 24.0, 17.0, Color::new(0.45, 1.0, 0.6, 1.0));
+        }
         if let Some(t) = mp.gun_note() {
             hud_text(&t, x + 208.0, y + 25.0, 14.0, mp.my_tracers());
         }
         let note = if self.guns.jammed {
             Some(("GUNS OVERHEATED".to_string(), RED))
         } else if flags & V_SAFE != 0 && mp.fighting() {
-            Some((if touch::on() { "PROTECTED UNTIL YOU SHOOT".into() } else { format!("PROTECTED UNTIL YOU SHOOT  -  [{fire}] FIRE") }, BLUE))
+            // (AUTO SHOOT waits for the end of it)
+            let what = if self.is_auto { "PROTECTED, THEN AUTO SHOOT" } else { "PROTECTED UNTIL YOU SHOOT" };
+            Some((if touch::on() { what.into() } else { format!("{what}  -  [{fire}] FIRE") }, BLUE))
         } else {
             None
         };

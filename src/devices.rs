@@ -2,7 +2,7 @@
 //! steers, and whose calibration counts. A thread reads all of them, each into
 //! a place of its own; once a frame `Pads::frame` hands the chosen one on to
 //! the statics that `sticks` reads. (The browser has src/platform.rs.)
-use super::{pads, saves, PadCal, StickRest, CAL, PAD_BTNS, PAD_DEV, PAD_MAX, PAD_RANGE, PAD_RAW, PAD_REST};
+use super::{pads, saves, PadCal, StickRest, CAL, PAD_BTNS, PAD_DEV, PAD_MAX, PAD_RADIO, PAD_RANGE, PAD_RAW, PAD_REST};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -229,6 +229,7 @@ impl Pads {
         let (cal, own) = calibration(d);
         eprintln!("controller: {} steers, {}", d.name, if own { "calibrated" } else if cal.is_some() { "as radios usually are" } else { "not calibrated" });
         *CAL.lock().unwrap() = cal;
+        PAD_RADIO.store(d.radio(), Relaxed);
         *PAD_RANGE.lock().unwrap() = std::array::from_fn(|a| if a < d.count { 32767.0 } else { 0.0 });
         *PAD_MAX.lock().unwrap() = [0.25; 8];
         *PAD_REST.lock().unwrap() = StickRest::NEW;
