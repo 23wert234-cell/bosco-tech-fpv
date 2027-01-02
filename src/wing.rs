@@ -603,7 +603,6 @@ impl Scene<'_> {
             .map(|(c, h)| (c, h + Vec3::new(w, 0.4, w)))
             .collect();
         let round: Vec<&Obstacle> = self.obstacles.iter().filter(|o| !o.broken() && near(o.p, o.r)).collect();
-        let bars: Vec<(Vec3, Vec3)> = self.gates.iter().filter(|g| near(g.c, 4.0)).flat_map(|g| g.bars(self.terr)).collect();
         let steps: Vec<f32> = std::iter::successors(Some(0.3f32), |s| Some(s + 0.4)).take_while(|s| *s < LOOK).collect();
         // `middle`: only the point in the middle, which is quickly known
         let blocked = |from: Vec3, dir: Vec3, s: f32, middle: bool| {
@@ -613,7 +612,6 @@ impl Scene<'_> {
             let under = |q: Vec3| if solid::active() { solid::is_solid(q) || !middle && solid::is_solid(q - gap) } else { q.y < self.terr.height(q.x, q.z) + gap.y };
             boxes.iter().any(|b| (p - b.0).abs().cmple(b.1).all())
                 || round.iter().any(|o| p.y < o.top() + 0.4 && (p.x - o.p.x).hypot(p.z - o.p.z) < o.r * 1.1 + w)
-                || bars.iter().any(|b| closest_on_segment(p, b.0, b.1).distance_squared(p) < w * w)
                 || [p, p + tip, p - tip].into_iter().take(if middle { 1 } else { 3 }).any(under)
         };
         let mut best: Option<(f32, Vec3, f32, f32)> = None;
@@ -1036,42 +1034,6 @@ pub fn collide_blocks(d: &mut Drone) {
     }
 }
 
-/// Closest points of two segments.
-fn closest(a: Vec3, b: Vec3, c: Vec3, e: Vec3) -> (Vec3, Vec3) {
-    let (u, v, w) = (b - a, e - c, a - c);
-    let (uu, uv, vv) = (u.length_squared(), u.dot(v), v.length_squared());
-    let den = uu * vv - uv * uv;
-    let t = if den > 1e-6 { ((uv * v.dot(w) - vv * u.dot(w)) / den).clamp(0.0, 1.0) } else { 0.0 };
-    let q = closest_on_segment(a + u * t, c, e);
-    (closest_on_segment(q, a, b), q)
-}
-
-pub fn collide_gates(d: &mut Drone, gates: &mut [Gate], terr: &Terrain) {
-    let reach = reach(d.class) + BAR_R;
-    let (next, all) = (d.next, gates.len());
-    for (_, g) in gates.iter_mut().enumerate().filter(|(i, _)| crate::custom::is_there(*i, next, all)) {
-        // the frame is flat: on this frame's way it has to come within reach
-        let (now, was) = (g.side_of(d.pos), g.side_of(d.wing.prev));
-        if (g.c - d.pos).length_squared() > 15.0 * 15.0 || now.min(was) > reach || now.max(was) < -reach {
-            continue;
-        }
-        let bars = g.bars(terr);
-        let hit = sweep(d, |a, b, r| {
-            bars.iter().find_map(|&(p, q)| {
-                let (x, y) = closest(a, b, p, q);
-                let dist = (x - y).length();
-                (dist < r + BAR_R).then(|| ((x - y) / dist.max(1e-4), r + BAR_R - dist, x))
-            })
-        });
-        if let Some((n, tip, lever)) = hit {
-            let n = if n.length_squared() < 0.5 { -d.vel.normalize_or(Vec3::Z) } else { n };
-            if strike(d, n, tip, lever) > 0.0 {
-                g.flash = 1.0;
-            }
-        }
-    }
-}
-
 /// Trees, rocks and crates: same breaking rules as for the quads.
 pub fn collide_obstacle(o: &mut Obstacle, d: &mut Drone) -> bool {
     let m = reach(d.class);
@@ -1241,15 +1203,27 @@ pub fn build_for(class: usize, mut b: DroneBuild) -> DroneBuild {
 }
 
 const RECORD_TAG: &str = " (WING)";
+/// Times from GO on. Those without it count from the first gate.
+const GO_TAG: &str = " (GO)";
 
 /// Records and ghosts of aeroplanes live beside the quads' under their own
 /// name; the quads' keep the name they always had.
 pub fn record_key(course: &str, class: usize) -> String {
-    if is_wing(class) { format!("{course}{RECORD_TAG}") } else { course.to_string() }
+    format!("{course}{}{GO_TAG}", if is_wing(class) { RECORD_TAG } else { "" })
+}
+
+/// The same record with the clock that started at the first gate.
+pub fn old_key(key: &str) -> String {
+    key.trim_end_matches(GO_TAG).to_string()
+}
+
+pub fn is_old(key: &str) -> bool {
+    !key.ends_with(GO_TAG)
 }
 
 /// (course, set with an aeroplane) of a record key
 pub fn record_course(key: &str) -> (&str, bool) {
+    let key = key.trim_end_matches(GO_TAG);
     key.strip_suffix(RECORD_TAG).map_or((key, false), |c| (c, true))
 }
 
@@ -1877,10 +1851,11 @@ pub(crate) mod tests {
 
     #[test]
     fn records_stay_apart() {
-        assert_eq!(record_key("A/B", 0), "A/B");
-        let k = record_key("A/B", FIRST_WING);
-        assert_ne!(k, "A/B");
-        assert_eq!(record_course(&k), ("A/B", true));
+        let (q, k) = (record_key("A/B", 0), record_key("A/B", FIRST_WING));
+        assert!(q != k && !is_old(&q) && !is_old(&k) && is_old("A/B"));
+        assert_eq!((record_course(&q), record_course(&k)), (("A/B", false), ("A/B", true)));
+        // what the files of the clock from the first gate on are called
+        assert_eq!((old_key(&q), old_key(&k)), ("A/B".into(), "A/B (WING)".into()));
         assert_eq!(record_course("A/B"), ("A/B", false));
     }
 
@@ -1952,10 +1927,10 @@ pub(crate) mod tests {
                 while time < cap && !d.finished && (cap > 5.0 || d.crashes == 0) {
                     prepare(&mut d, &Scene { gates: &gates, terr: &t, landmarks: &lm, structs: &structs, obstacles: &obs });
                     d.on_pad = time < 0.0;
+                    d.racing = !d.on_pad;
                     let cmd = if d.on_pad { [0.0; 4] } else { pilot(&mut d, &gates, &t) };
                     d.gust = gust_accel(time.max(0.0), 1.0, 1.0, 5.0);
                     step(&mut d, dt, cmd, &mut gates, &t, 1.0);
-                    d.racing |= d.next > 0;
                     if nature::in_water(&wt, d.pos) {
                         d.drown();
                     }

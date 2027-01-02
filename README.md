@@ -308,6 +308,26 @@ map, the wheel or two fingers zoom.
 - It works on freestyle servers. Races, challenges, ranked flights and all combat
   keep their own starts, so times and records mean what they did.
 
+### The clock
+
+A race is timed from GO, online and alone, on every course and on your own maps.
+Nobody can leave before it: the drone is held on its pad. The lamps of the start
+arch count down with it. The way to the first gate counts, and that gate is one
+like all others. Starting over means the countdown again. Freestyle and the training
+have no countdown: they are live at once.
+
+Gates have no collision. You, planes and bots fly through bars, legs, flags and signs
+without a bump. But a gate counts only if the middle of the aircraft goes through its
+opening, the right way, or at most 30 cm beside it, as before. Further out the screen says GATE 5
+MISSED, and it has to be flown again. Buildings, poles and trees of the map are solid.
+
+Times from before this rule were measured from the first gate. They stay on the disk and are
+shown with FROM GATE 1 as long as the new list has room. They don't count as a best time to
+beat. Until you have set one, your old ghost flies from the first gate on, which it passes
+together with you. Medal times have grown by the way to the first gate ([how](docs/MEDALS.md)).
+
+![The gates before and now](docs/pr/gates.jpg)
+
 ### After a crash
 
 A quad stays where it falls, as in reality, and the clock runs on:
@@ -780,9 +800,8 @@ From the first days of the game, newest first. Much has changed since; what came
   kHz mono, sine-envelope blips at different partials) join each event's
   pool and a small clock-seeded LCG picks a slot uniformly at random per
   event; `ui_hover` and `ui_click` stay in the pools. PR #136.
-- Start-gate trigger (#23): the match is held until the drone crosses gate 0
-  (the only gate checked while held; crossing latches the clock, HUD shows
-  CROSS THE START GATE). `on_pad` pins the drone to the pad until GO. Course
+- Start (#23): `on_pad` pins the drone to the pad until GO, and the clock runs
+  from GO (see [The clock](#the-clock)). Gate 0 is the first gate to fly through. Course
   lines now start at x 0 so the start gate sits straight ahead of the spawn on
   every world. `BOSCO_COUNT0=1` skips the hold for headless shots. PR #53.
 - Freestyle + real menu rows: every world's course list leads with
@@ -1064,7 +1083,8 @@ From the first days of the game, newest first. Much has changed since; what came
 
 ## Round 27 - gate and terrain collisions, crash + respawn (issue #14)
 
-(The respawn below is AFTER A CRASH: QUICK today, see [After a crash](#after-a-crash).)
+(The respawn below is AFTER A CRASH: QUICK today, see [After a crash](#after-a-crash).
+Gates stop nobody any more, see [The clock](#the-clock); the ground does.)
 
 - `Gate::bars()` gives the solid frame as segments, matching what is
   drawn: two posts + top bar (or the triangle's three sides) plus the
@@ -1356,7 +1376,7 @@ From the first days of the game, newest first. Much has changed since; what came
 
 ## Round 57: start gate frame + freestyle separation (#181)
 
-- The start arch's top bar used to stop 1.6 m short of each post (and float 2.5 cm above them), so the frame read as three pieces. `start_arch_frame()` now overlaps bar and posts in both axes; two unit tests pin the overlaps and the beacon seating.
+- (Gates and arch are made in `src/gates.rs` today.) The start arch's top bar used to stop 1.6 m short of each post (and float 2.5 cm above them), so the frame read as three pieces. `start_arch_frame()` now overlaps bar and posts in both axes; two unit tests pin the overlaps and the beacon seating.
 - The runway, arch and beacon draw only on race courses: freestyle (an open playground) keeps no start gate or pad.
 - `BOSCO_CAMPOS`/`BOSCO_CAMTGT` park the camera for close-up geometry checks; the verification shots are `out/gate181{a,b,c,f}.png`.
 ## Round 58: water you can splash through (#183)

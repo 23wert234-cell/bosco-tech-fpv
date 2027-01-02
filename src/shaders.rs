@@ -62,7 +62,8 @@ pub async fn check(noise: &Texture2D) -> ! {
     crate::boom::check();
     crate::downwash::check();
     crate::gallery::check();
-    told("explosions, downwash, gallery".into());
+    crate::gates::check();
+    told("explosions, downwash, gallery, lamps of the gates".into());
     super::check_video();
     told("analog video".into());
     let looks = crate::look::check(&mut told).await;
@@ -92,7 +93,7 @@ mod tests {
             }
         }
         found.sort();
-        let known = [("boom.rs", 1), ("downwash.rs", 1), ("gallery.rs", 1), ("light.rs", 2), ("look.rs", 2), ("main.rs", 6), ("nature.rs", 2), ("places.rs", 2), ("voxel.rs", 1)];
+        let known = [("boom.rs", 1), ("downwash.rs", 1), ("gallery.rs", 1), ("gates.rs", 1), ("light.rs", 2), ("look.rs", 2), ("main.rs", 6), ("nature.rs", 2), ("places.rs", 2), ("voxel.rs", 1)];
         assert_eq!(found, known.map(|(f, n)| (f.to_string(), n)), "a new shader: make it in shaders::check, then count it here");
     }
 }

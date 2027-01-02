@@ -16,7 +16,7 @@ thread_local! {
 
 /// Their entries behind those of data/worlds.json.
 pub fn entries() -> impl Iterator<Item = WorldEntry> {
-    ARENAS.iter().map(|a| WorldEntry { world: a.name.into(), races: vec!["FREESTYLE".into()], race_laps: Default::default(), race_fast: Default::default(), challenges: Vec::new(), challenge_targets: Default::default(), spots: Vec::new() })
+    ARENAS.iter().map(|a| WorldEntry { world: a.name.into(), races: vec!["FREESTYLE".into()], race_laps: Default::default(), race_fast: Default::default(), way_in: Default::default(), challenges: Vec::new(), challenge_targets: Default::default(), spots: Vec::new() })
 }
 
 /// Texture of the track, or the first one again.

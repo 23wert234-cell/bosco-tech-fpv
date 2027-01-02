@@ -656,10 +656,10 @@ mod tests {
         while time < cap && !d.finished {
             wing::prepare(&mut d, &wing::Scene { gates: &gates, terr: &t, landmarks: &lm, structs: &structs, obstacles: &obs });
             d.on_pad = time < 0.0;
+            d.racing = !d.on_pad;
             let cmd = if d.on_pad { [0.0; 4] } else { wing::demo(&mut d, &gates, &t) };
             d.gust = gust_accel(time.max(0.0), 1.0, 1.0, 5.0);
             step(&mut d, DT, cmd, &mut gates, &t, 1.0);
-            d.racing |= d.next > 0;
             if nature::in_water(&wt, d.pos) {
                 d.drown();
             }

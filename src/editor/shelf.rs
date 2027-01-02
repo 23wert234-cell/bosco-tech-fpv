@@ -705,7 +705,8 @@ impl Flight {
         if bits == 0 || bits >> now & 1 != 0 { now } else { bits.trailing_zeros() as usize }
     }
 
-    /// A good lap in seconds, for the medals: from the way to fly.
+    /// A good run in seconds, for the medals: from the way to fly, with the one
+    /// from the pad to the first gate.
     pub fn lap(&self) -> f32 {
         let g = &self.map.gates;
         let way: f32 = g.windows(2).map(|w| ((w[1].x - w[0].x) as f32).hypot((w[1].z - w[0].z) as f32).hypot((w[1].y - w[0].y) as f32) * 0.01).sum();
@@ -713,8 +714,12 @@ impl Flight {
             [a, .., z] => ((z.x - a.x) as f32).hypot((z.z - a.z) as f32) * 0.01,
             _ => 0.0,
         };
+        let way_in = g.first().map_or(0.0, |a| {
+            let (x, z, _) = self.map.start();
+            2.0 + (a.x as f32 * 0.01 - x).hypot(a.z as f32 * 0.01 - z) / 10.0
+        });
         let laps = self.map.rules.laps as f32;
-        2.0 + (way * laps + back * (laps - 1.0)) / 15.0
+        way_in + 2.0 + (way * laps + back * (laps - 1.0)) / 15.0
     }
 }
 
