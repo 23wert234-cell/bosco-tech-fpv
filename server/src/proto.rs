@@ -96,6 +96,8 @@ impl Gun {
 
 /// what a client can do, told in HELLO: fly the server's bots in Dogfight
 pub const CAN_HOST: u8 = 1;
+/// ... and draw the vehicles of Kamikaze where the server says they flee to
+pub const SEES_FLIGHTS: u8 = 2;
 /// levels of a bot, and for the settings a mixture of them
 pub const LEVELS: [&str; 5] = ["EASY", "MEDIUM", "HARD", "ACE", "MIXED"];
 pub const MIXED: u8 = 4;
@@ -123,6 +125,13 @@ pub const MODES: u8 = 5;
 pub const E_CUT: u8 = 0;
 pub const E_GOAL: u8 = 1;
 pub const E_GOAT: u8 = 2;
+
+/// `S2C::Blasted`: it counted; or it only made a hole: the round was over, the
+/// pilot can't have been there, or the server thought it was somewhere else
+pub const B_COUNTED: u8 = 0;
+pub const B_ROUND_OVER: u8 = 1;
+pub const B_NOT_COUNTED: u8 = 2;
+pub const B_NOT_THERE: u8 = 3;
 
 /// class, the nine DroneBuild indices in struct order, camera tilt index
 pub type Craft = [u8; 11];
@@ -285,6 +294,13 @@ pub enum S2C {
     Ball(BallMsg),
     Goats { t: u32, list: Vec<GoatMsg> },
     Event { what: u8, who: u16, whom: u16, at: [f32; 3], n: u16 },
+    /// Kamikaze: the targets that are gone just now, and since how many ms
+    Targets(Vec<(u8, u16)>),
+    /// what the own blast did, see `B_COUNTED`
+    Blasted { mask: u32, pilots: u8, why: u8 },
+    /// the targets that are off their rounds: metres ahead (dm), how fast that
+    /// grows (cm/s), aside (dm), turned round (255: all the way)
+    Flights { t: u32, list: Vec<(u8, (i16, i16, i8, u8))> },
 }
 
 /// Visible text only: no control or invisible formatting characters, single
@@ -603,6 +619,21 @@ impl S2C {
             S2C::Event { what, who, whom, at, n } => {
                 w.u8(0x98).u8(*what).u16(*who).u16(*whom).vec3(at).u16(*n);
             }
+            S2C::Targets(list) => {
+                w.u8(0x99).u8(list.len() as u8);
+                for (i, ms) in list.iter().take(255) {
+                    w.u8(*i).u16(*ms);
+                }
+            }
+            S2C::Blasted { mask, pilots, why } => {
+                w.u8(0x9a).u32(*mask).u8(*pilots).u8(*why);
+            }
+            S2C::Flights { t, list } => {
+                w.u8(0x9b).u32(*t).u8(list.len() as u8);
+                for (i, (ahead, boost, side, turn)) in list.iter().take(255) {
+                    w.u8(*i).u16(*ahead as u16).u16(*boost as u16).u8(*side as u8).u8(*turn);
+                }
+            }
         }
         w.0
     }
@@ -681,6 +712,16 @@ impl S2C {
                 S2C::Goats { t, list: (0..n).map(|_| one(&mut r)).collect::<Option<_>>()? }
             }
             0x98 => S2C::Event { what: r.u8()?, who: r.u16()?, whom: r.u16()?, at: r.vec3()?, n: r.u16()? },
+            0x99 => {
+                let n = r.u8()?;
+                S2C::Targets((0..n).map(|_| Some((r.u8()?, r.u16()?))).collect::<Option<_>>()?)
+            }
+            0x9a => S2C::Blasted { mask: r.u32()?, pilots: r.u8()?, why: r.u8()? },
+            0x9b => {
+                let (t, n) = (r.u32()?, r.u8()?);
+                let one = |r: &mut R| Some((r.u8()?, (r.u16()? as i16, r.u16()? as i16, r.u8()? as i8, r.u8()?)));
+                S2C::Flights { t, list: (0..n).map(|_| one(&mut r)).collect::<Option<_>>()? }
+            }
             _ => return None,
         })
     }
@@ -757,6 +798,9 @@ mod tests {
             S2C::Ball(BallMsg { t: 9, serve: 3, pause: 1, goals: [70_000, 2], pos: [1.0; 3], vel: [2.0; 3], spin: [3.0; 3], acks: vec![(7, 250)] }),
             S2C::Goats { t: 9, list: vec![GoatMsg { x: -9000, z: 9000, yaw: 200, state: 1 }] },
             S2C::Event { what: E_GOAL, who: 1, whom: 2, at: [1.0; 3], n: 1 },
+            S2C::Targets(vec![(3, 900), (29, 65_535)]),
+            S2C::Blasted { mask: 1 << 29 | 1, pilots: 2, why: B_NOT_COUNTED },
+            S2C::Flights { t: 9, list: vec![(3, (-3000, 6400, -90, 255))] },
         ]
     }
 

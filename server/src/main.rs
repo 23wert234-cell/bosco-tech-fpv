@@ -404,7 +404,7 @@ fn start(bind: &str, cfg: Config) -> io::Result<SocketAddr> {
     let listener = TcpListener::bind(bind)?;
     let addr = listener.local_addr()?;
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
-    let world = World::new(seed).with_bots(cfg.bots, cfg.bot_level).with_mini_bots(cfg.mini_bots).with_check(cfg.check, maps::data);
+    let world = World::new(seed).with_bots(cfg.bots, cfg.bot_level).with_mini_bots(cfg.mini_bots).with_check(cfg.check, maps::data).with_targets(maps::rounds);
     let srv = Arc::new(Server { cfg, start: Instant::now(), world: Mutex::new(world), conns: Mutex::default() });
     let ticker = srv.clone();
     std::thread::spawn(move || {

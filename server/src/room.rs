@@ -10,8 +10,19 @@ pub mod checks;
 mod dogfight;
 #[path = "envelope.rs"]
 pub mod envelope;
+#[path = "room/flee.rs"]
+pub mod flee;
+#[path = "room/kami.rs"]
+mod kami;
+#[cfg(test)]
+#[path = "room/kami_tests.rs"]
+mod kami_tests;
 #[path = "room/legacy.rs"]
 mod legacy;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "room/lines.rs"]
+mod lines;
 #[path = "room/mini/mod.rs"]
 pub mod mini;
 
@@ -37,8 +48,6 @@ const MAX_RACE_MS: i32 = 600_000;
 /// a pilot who lost the connection keeps the standing this long
 const SEAT_MS: i32 = 60_000;
 const MIN_GATE_MS: i32 = 150;
-const HIT_R: f32 = 8.0;
-const TARGET_RESPAWN_MS: i32 = 10_000;
 
 /// a - b on the wrapping clock
 pub fn since(a: u32, b: u32) -> i32 {
@@ -183,8 +192,10 @@ struct Player {
     /// was in this very race before its connection was lost
     back: bool,
     ping: u16,
-    /// caught by a blast or blown up at
+    /// caught by a blast or blown up at, and who did it if not itself
     down: Option<u32>,
+    down_by: Option<u16>,
+    start: kami::Start,
     b_state: Bucket,
     b_msg: Bucket,
     b_chat: Bucket,
@@ -216,6 +227,8 @@ impl Player {
             back: false,
             ping: 0,
             down: None,
+            down_by: None,
+            start: Default::default(),
             b_state: b(30.0),
             b_msg: b(20.0),
             b_chat: b(3.0),
@@ -272,6 +285,7 @@ pub struct Room {
     bots: bots::Bots,
     pub mini: mini::Mini,
     checks: checks::Checks,
+    herd: flee::Herd,
 }
 
 impl Room {
@@ -298,6 +312,7 @@ impl Room {
             bots: bots::Bots::new(seed),
             mini: mini::Mini::new(seed),
             checks: checks::Checks::default(),
+            herd: flee::Herd::default(),
         }
     }
 
@@ -383,9 +398,11 @@ impl Room {
         self.since = now;
         self.blasts.clear();
         self.target_dead = [None; TARGETS as usize];
+        self.herd_reset();
         self.seats.clear();
         for p in self.players.values_mut() {
-            (p.state, p.fresh, p.down, p.score) = (None, false, None, Score::default());
+            (p.state, p.fresh, p.down, p.down_by, p.score) = (None, false, None, None, Score::default());
+            p.start = Default::default();
             p.fight = dogfight::Fight::new(now, p.fight.gun);
             p.motion.forget();
         }
@@ -393,7 +410,7 @@ impl Room {
         self.all(&self.map_msg());
         self.dirty = true;
         self.shots.clear();
-        if matches!(self.mode, 0 | 3) {
+        if matches!(self.mode, 0 | 2 | 3) {
             self.set_phase(P_WAIT, now);
         }
     }
@@ -440,6 +457,9 @@ impl Room {
         }
         if self.mode == 0 {
             self.race(now);
+        } else if self.mode == 2 {
+            self.herd_tick(now);
+            self.kami_tick(now);
         } else if self.mode == 3 {
             self.fight(now);
         } else if self.mode == MINI {
@@ -541,8 +561,12 @@ impl Room {
         }
         s.gate = p.score.gate;
         if s.flags & F_CRASHED == 0 && p.down.is_some_and(|d| since(now, d) > 1500) {
-            p.down = None;
+            (p.down, p.down_by) = (None, None);
         }
+        if self.mode == 2 {
+            self.kami_state(id, &mut s, first, now);
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
         (p.state, p.fresh, p.anew) = (Some(s), true, false);
         if self.mode == 3 {
             self.fight_state(id, s, now);
@@ -580,61 +604,6 @@ impl Room {
             self.first_finish.get_or_insert(now);
         }
         self.dirty = true;
-    }
-
-    fn on_blast(&mut self, id: u16, pos: [f32; 3], mask: u32, look: Look, now: u32) {
-        let dist = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
-        let Some(p) = self.players.get_mut(&id) else { return };
-        let near = p.state.is_some_and(|s| dist(s.pos, pos) < 80.0);
-        if self.mode != 2 || !near || !p.b_blast.take(now, 1.0, 2.0) {
-            return;
-        }
-        // everybody shall see the same holes, but it hits nothing
-        let is_dud = self.is_dud(id, pos, now);
-        let mask = if is_dud && mask != MASK_UNKNOWN { 0 } else { mask };
-        let Some(p) = self.players.get_mut(&id) else { return };
-        p.down = Some(now);
-        let old_id = legacy::old_id(id, p);
-        let mut points = 0;
-        let mut hit_mask = 0;
-        let known = mask != MASK_UNKNOWN;
-        for (i, dead) in self.target_dead.iter_mut().enumerate() {
-            if known && mask & 1 << i != 0 && dead.is_none_or(|d| since(now, d) > TARGET_RESPAWN_MS - 500) {
-                *dead = Some(now);
-                hit_mask |= 1 << i;
-                points += 1;
-            }
-        }
-        let m = S2C::Blast { id, old: false, pos, mask: if known { hit_mask } else { MASK_UNKNOWN }, look }.encode();
-        let m: Msg = m.into();
-        for (_, o) in self.players.iter().filter(|p| *p.0 != id) {
-            o.out.push(DATA, m.clone());
-        }
-        let mut victims = Vec::new();
-        for (&vid, v) in self.players.iter_mut().filter(|p| *p.0 != id && !is_dud) {
-            let Some(s) = v.state else { continue };
-            // where it is by now
-            let dt = since(now, s.t).clamp(0, 250) as f32 / 1000.0;
-            let at = [0, 1, 2].map(|i| s.pos[i] + s.vel[i] * dt);
-            // an old client wouldn't know that it was hit
-            if v.old.is_none() && s.flags & (F_CRASHED | F_SAFE) == 0 && v.down.is_none() && dist(at, pos) < HIT_R {
-                v.down = Some(now);
-                victims.push(vid);
-            }
-        }
-        for victim in victims {
-            points += 3;
-            self.all(&S2C::Hit { victim, by: id });
-        }
-        if let Some(p) = self.players.get_mut(&id) {
-            p.score.points = p.score.points.saturating_add(points);
-        }
-        self.dirty |= points > 0;
-        if self.blasts.len() == MAX_BLASTS {
-            self.blasts.pop_front();
-        }
-        self.blast_seq += 1;
-        self.blasts.push_back(Blast { seq: self.blast_seq, id, old_id, pos, look });
     }
 }
 
@@ -687,6 +656,7 @@ impl World {
             // (after weeks its clock would seem to be in the future)
             r.standings_at = now.wrapping_sub(1000);
             r.target_dead = [None; TARGETS as usize];
+            r.herd_reset();
             if r.mode == MINI {
                 r.mini_open(now);
             }
@@ -702,8 +672,15 @@ impl World {
             out.send(&Room::player_msg(id, p));
         }
         r.all(&r.map_msg());
-        if matches!(r.mode, 0 | 3) {
+        if matches!(r.mode, 0 | 2 | 3) {
             out.send(&r.race_msg());
+        }
+        if r.mode == 2 {
+            out.send(&Room::kami_rules());
+            out.send(&r.targets_msg(now));
+            if r.knows_targets() {
+                out.send(&r.flights_msg(now));
+            }
         }
         if r.mode == 3 {
             out.send(&S2C::Rules { kills: dogfight::KILL_LIMIT, time: dogfight::ROUND_MS });
@@ -1151,7 +1128,7 @@ mod tests {
         assert!(b.got().is_empty(), "too far from the pilot");
         s.send(&a, C2S::Blast { pos: [0.0; 3], mask: 0x7f80_0001, look: [7, 3] });
         let got = b.got();
-        assert_eq!(got, [S2C::Blast { id: a.id, old: false, pos: [0.0; 3], mask: 0x3f80_0001, look: [7, 3] }, S2C::Hit { victim: b.id, by: a.id }]);
+        assert_eq!(got, [S2C::Blast { id: a.id, old: false, pos: [0.0; 3], mask: 0x3f80_0001, look: [7, 3] }, S2C::Hit { victim: b.id, by: a.id }, s.room().targets_msg(s.now)]);
         assert_eq!(s.order()[0], (a.id, 11, 0));
         s.run(1000);
         s.send(&a, C2S::Blast { pos: [0.0; 3], mask: 1, look: [2, 0] });

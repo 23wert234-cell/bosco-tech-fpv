@@ -99,6 +99,7 @@ impl World {
     #[allow(dead_code)]
     pub fn on_map(mut self, map: &str) -> World {
         self.rooms[2..].iter_mut().for_each(|r| r.vote.start_on(map));
+        self.rooms[2].herd_reset();
         self
     }
 }

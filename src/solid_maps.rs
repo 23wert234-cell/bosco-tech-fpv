@@ -174,12 +174,14 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
 fn make_server_maps() {
     let _g = lock();
     let mut sum = 0;
+    let mut targets = String::new();
     for m in MAPS {
         let land = Land::new(m);
         let t = std::time::Instant::now();
         let r = raw(&land.scene());
         let b = r.pack();
         sum += b.len();
+        targets.extend(rounds(m, &land));
         let t1 = t.elapsed();
         let t = std::time::Instant::now();
         let s = Solid::read(&b).expect("it can be read again");
@@ -195,7 +197,34 @@ fn make_server_maps() {
     }
     let list: String = MAPS.iter().map(|m| format!("    (\"{m}\", include_bytes!(\"{m}.bin\")),\n")).collect();
     std::fs::write("server/src/maps/list.in", format!("&[\n{list}]\n")).unwrap();
+    std::fs::write("server/src/maps/rounds.in", format!("&[\n{targets}]\n")).unwrap();
     println!("T {sum} bytes in all");
+    voxel::leave();
+    places::leave();
+}
+
+/// The targets of Kamikaze on this map, as the server has them.
+fn rounds(map: &str, land: &Land) -> Option<String> {
+    use std::fmt::Write;
+    if !crate::local::allowed(map, 2) {
+        return None;
+    }
+    let (ox, oz, sx, sz) = active_map_bounds();
+    let mut s = format!("    (\"{map}\", [{ox:?}, {oz:?}, {sx:?}, {sz:?}], &[\n");
+    let seed = world_hash_u32(map) ^ course_seed(map, "FREESTYLE").to_bits();
+    for t in spawn_kamikaze_targets(active_pad().0, land.scene().terr, seed) {
+        writeln!(s, "        t({}, [{:?}, {:?}], [{:?}, {:?}], {:?}, {:?}, {:?}),", t.kind as u8, t.center.x, t.center.z, t.rx, t.rz, t.speed, t.phase, t.dir).unwrap();
+    }
+    Some(s + "    ]),\n")
+}
+
+/// Only the targets: `cargo test --release make_server_rounds -- --ignored`
+#[test]
+#[ignore]
+fn make_server_rounds() {
+    let _g = lock();
+    let list: String = MAPS.iter().filter_map(|m| rounds(m, &Land::new(m))).collect();
+    std::fs::write("server/src/maps/rounds.in", format!("&[\n{list}]\n")).unwrap();
     voxel::leave();
     places::leave();
 }
@@ -238,7 +267,8 @@ fn the_server_knows_the_worlds_and_stops_no_free_shot() {
             println!("T {m} has no data and won't be checked: cargo test --release make_server_maps -- --ignored");
             continue;
         };
-        if !same(&data, &raw(&sc)) {
+        let has = std::fs::read_to_string("server/src/maps/rounds.in").unwrap();
+        if !same(&data, &raw(&sc)) || rounds(m, &land).is_some_and(|r| !has.contains(&r)) {
             old.push(m);
             continue;
         }

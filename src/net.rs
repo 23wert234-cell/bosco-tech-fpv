@@ -787,6 +787,23 @@ pub struct RemoteBlast {
     mask: u32,
 }
 
+/// What the server made of the own blast.
+fn worth(mask: u32, pilots: u8, why: u8) -> (String, Color) {
+    let n = mask.count_ones();
+    let some = |n: u32, one: &str, more: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {more}")),
+    };
+    let what: Vec<String> = [some(pilots as u32, "PILOT", "PILOTS"), some(n, "TARGET", "TARGETS")].into_iter().flatten().collect();
+    match why {
+        B_ROUND_OVER => ("THE ROUND IS OVER".into(), GREY),
+        B_NOT_COUNTED | B_NOT_THERE => ("NOT COUNTED BY THE SERVER".into(), GREY),
+        _ if what.is_empty() => ("NOTHING HIT".into(), GREY),
+        _ => (format!("+{}   {}", n + 3 * pilots as u32, what.join(", ")), GREEN),
+    }
+}
+
 /// A gate was passed. The server adds the penalty to its own clock, and what it
 /// makes of it is what everybody sees.
 pub fn gate_of(d: &Drone, round: u8, gates: usize, t: u32) -> C2S {
@@ -861,6 +878,15 @@ pub struct NetClient {
     /// light crashes told of
     light_seen: u32,
     targets: Vec<f32>,
+    /// Kamikaze: the vehicles off their rounds, at this time of the server;
+    /// None from one that doesn't tell
+    flights: Option<(u32, Vec<(u8, flee::Flight)>)>,
+    /// Kamikaze: targets the server says are gone, and since when (our time)
+    gone: Option<(f64, Vec<(u8, u16)>)>,
+    /// own blasts it hasn't judged yet
+    unjudged: u8,
+    /// what the last one was worth, for a moment on the screen
+    pub worth: Option<(String, Color, f64)>,
     meshes: Vec<((usize, DroneBuild, usize), StaticMesh)>,
     // Dogfight: health and flags of everybody, the round's limits, and what
     // happened since the last frame
@@ -916,6 +942,12 @@ impl NetClient {
     #[cfg(test)]
     pub fn solo_seed(at: &'static crate::minigames::rules::arena::Arena, bots: usize, level: u8, seed: u64) -> NetClient {
         Self::new(Line::Solo(crate::local::Local::mini(at, bots, level, seed)), "OFFLINE".into(), MINI, "ME", [5; 11])
+    }
+
+    /// A Kamikaze room in this program.
+    #[cfg(test)]
+    pub fn solo_kamikaze(map: &str) -> NetClient {
+        Self::new(Line::Solo(crate::local::Local::kamikaze(map)), "OFFLINE".into(), 2, "ME", [5; 11])
     }
 
     /// Another game on the server that is in this program.
@@ -982,6 +1014,10 @@ impl NetClient {
             jump: 0,
             light_seen: 0,
             targets: Vec::new(),
+            flights: None,
+            gone: None,
+            unjudged: 0,
+            worth: None,
             meshes: Vec::new(),
             vitals: Vec::new(),
             rules: (0, 0),
@@ -1032,7 +1068,7 @@ impl NetClient {
             match e {
                 Ev::Open => {
                     self.told = (self.name.clone(), self.craft, self.arms);
-                    let m = C2S::Hello { version: VERSION, mode: self.mode, key: self.key, name: self.name.clone(), craft: self.craft, caps: CAN_HOST, arms: self.arms };
+                    let m = C2S::Hello { version: VERSION, mode: self.mode, key: self.key, name: self.name.clone(), craft: self.craft, caps: CAN_HOST | SEES_FLIGHTS, arms: self.arms };
                     self.link.as_ref().unwrap().send(m.encode());
                 }
                 Ev::Msg(t, m) => {
@@ -1087,6 +1123,7 @@ impl NetClient {
                 self.peers.clear();
                 self.standings.clear();
                 self.blasts.clear();
+                (self.gone, self.flights, self.unjudged, self.rules) = (None, None, 0, (0, 0));
                 (self.bots, self.bot_host) = (Vec::new(), 0);
                 self.gun = None;
                 self.mini = Mini::default();
@@ -1162,6 +1199,7 @@ impl NetClient {
                         (p.track, p.now) = (Track::default(), None);
                     }
                     self.blasts.clear();
+                    (self.gone, self.unjudged) = (None, 0);
                 }
                 (self.epoch, self.since) = (epoch, since);
                 self.vote = Some(Vote { current, candidates, votes, online, needed });
@@ -1228,6 +1266,12 @@ impl NetClient {
                 self.mini.scores.clone_from(&l);
                 self.tell(S2C::Scores(l));
             }
+            S2C::Targets(l) => self.gone = Some((t, l)),
+            S2C::Flights { t, list } => self.flights = Some((t, list.into_iter().map(|(i, f)| (i, flee::Flight::told(f))).collect())),
+            S2C::Blasted { mask, pilots, why } => {
+                self.unjudged = self.unjudged.saturating_sub(1);
+                self.worth = Some(worth(mask, pilots, why)).map(|(s, c)| (s, c, self.time()));
+            }
             S2C::Ball(_) | S2C::Goats { .. } | S2C::Event { .. } => self.tell(m),
             S2C::Pings(l) => {
                 for (id, ms) in l {
@@ -1262,6 +1306,7 @@ impl NetClient {
         self.loaded = Some((self.epoch, world.to_string()));
         self.targets = targets.iter().map(|t| t.phase).collect();
         self.last = None;
+        self.unjudged = 0;
         self.shown.clear();
         // back on the pad anyway
         self.my_round = Some(self.race.0);
@@ -1290,6 +1335,16 @@ impl NetClient {
         self.seat as u32
     }
 
+    /// The same, or the next one where nobody is.
+    pub fn free_seat(&self, place: impl Fn(u32) -> Vec3) -> u32 {
+        let free = |s: &u32| {
+            let at = place(*s);
+            self.peers.values().filter_map(|p| p.now).all(|p| (p.pos - at).with_y(0.0).length() > 5.0)
+        };
+        // (every second one first: who starts shall not hit who stands there)
+        (0..12).map(|i| self.seat() + [0, 2, 4, 6, 8, 10, 1, 3, 5, 7, 9, 11][i]).find(free).unwrap_or(self.seat())
+    }
+
     pub fn racing(&self) -> bool {
         self.mode == 0 && self.online()
     }
@@ -1316,9 +1371,9 @@ impl NetClient {
         self.mode == 3 && self.online() && self.race.1 == P_RUNNING
     }
 
-    /// Dogfight between two rounds: the vote is open without TAB.
+    /// Between two rounds of a fight: the vote is open without TAB.
     pub fn voting(&self) -> bool {
-        self.mode == 3 && self.online() && self.race.1 == P_RESULTS
+        matches!(self.mode, 2 | 3) && self.online() && self.race.1 == P_RESULTS
     }
 
     /// The server's bots are flown in this game.
@@ -1518,6 +1573,7 @@ impl NetClient {
             let gone = |t: &KamiTarget| !t.alive && t.respawn_t == KAMIKAZE_TARGET_RESPAWN_S;
             let mask = targets.iter().take(TARGETS as usize).enumerate().fold(0, |m, (i, t)| m | (gone(t) as u32) << i);
             self.send(C2S::Blast { pos: pos.into(), mask, look: [look.kind, look.size] });
+            self.unjudged = self.unjudged.saturating_add(1);
         }
     }
 
@@ -1530,22 +1586,42 @@ impl NetClient {
         std::iter::from_fn(|| self.blasts.pop_front()).find(|b| self.shown.insert(b.pos.to_array().map(f32::to_bits)))
     }
 
+    /// What the last blast was worth, while that is news.
+    pub fn worth_now(&self) -> Option<&(String, Color, f64)> {
+        self.worth.as_ref().filter(|w| self.mode == 2 && self.time() - w.2 < 2.6)
+    }
+
     /// Name of the pilot whose blast caught us.
     pub fn take_hit(&mut self) -> Option<String> {
         self.hit_by.take().map(|id| self.name_of(id).to_string())
     }
 
-    /// Everybody sees the vehicles in the same place: their position only
-    /// depends on the server's clock.
-    pub fn sync_targets(&self, targets: &mut [KamiTarget], terr: &Terrain) {
+    /// Everybody sees the vehicles in the same place: their rounds only depend
+    /// on the server's clock, and where they flee to it tells.
+    pub fn sync_targets(&mut self, targets: &mut [KamiTarget], terr: &Terrain, d: &Drone, dt: f32) {
         if !self.online() || self.targets.len() != targets.len() {
             return;
+        }
+        let now = self.time();
+        match &self.flights {
+            Some((t, list)) => flee::follow(targets, list, (now - self.local(*t)) as f32, dt),
+            None => flee::step(targets, &flee::threats(self, d), now as f32, dt),
         }
         let t = -self.until(self.since) as f64;
         for (v, p0) in targets.iter_mut().zip(&self.targets) {
             let r = ((v.rx + v.rz) * 0.5).max(8.0);
             v.phase = (*p0 as f64 + (v.speed * v.dir / r) as f64 * t).rem_euclid(std::f64::consts::TAU) as f32;
             update_target_pose(v, terr);
+        }
+        if let Some((at, gone)) = self.gone.take_if(|_| self.unjudged == 0) {
+            let ago = (now - at) as f32;
+            for (i, t) in targets.iter_mut().enumerate() {
+                let left = gone.iter().find(|g| g.0 as usize == i).map_or(0.0, |g| KAMIKAZE_TARGET_RESPAWN_S - g.1 as f32 / 1000.0 - ago);
+                // (both clocks end at about the same time)
+                if left > 0.3 || t.respawn_t > 0.3 {
+                    (t.alive, t.respawn_t) = (left <= 0.0, left.max(0.0));
+                }
+            }
         }
     }
 
@@ -1753,6 +1829,17 @@ impl NetClient {
                 }
             });
         }
+        // (an older server has no rounds, and tells no rules)
+        if self.mode == 2 && self.online() && self.rules.1 > 0 {
+            return match self.race.1 {
+                P_RUNNING => {
+                    let s = (self.rules.1 as f32 / 1000.0 + self.until(self.race.2)).max(0.0) as u32;
+                    Some(format!("{}:{:02}  -  PILOT 3, TARGET 1 POINT", s / 60, s % 60))
+                }
+                P_RESULTS => Some(format!("ROUND OVER  -  NEXT MAP IN {:.0} s", self.until(self.race.2).max(0.0).ceil())),
+                _ => None,
+            };
+        }
         if !self.racing() {
             return None;
         }
@@ -1767,11 +1854,11 @@ impl NetClient {
 
     /// Final order in the middle of the screen between two races.
     pub fn draw_results(&self) {
-        if !(self.racing() || self.mode == 3 && self.online()) || self.race.1 != P_RESULTS || self.standings.is_empty() {
+        if !(self.racing() || matches!(self.mode, 2 | 3) && self.online()) || self.race.1 != P_RESULTS || self.standings.is_empty() {
             return;
         }
         let rows = self.standings.len().min(10);
-        let vote = self.vote.as_ref().filter(|_| self.mode == 3);
+        let vote = self.vote.as_ref().filter(|_| self.mode >= 2);
         let (w, h) = (420.0, 58.0 + rows as f32 * 22.0 + if vote.is_some() { 100.0 } else { 0.0 });
         // the flight timer is 134 px above the bottom
         let pics = if vote.is_some() { crate::maps::vote_height(w, 3, screen_height() - 300.0 - h) } else { 0.0 };
@@ -1783,7 +1870,7 @@ impl NetClient {
         for (i, s) in self.standings.iter().take(rows).enumerate() {
             let ry = y + 54.0 + i as f32 * 22.0;
             let col = if s.id == self.id { GREEN } else { WHITE };
-            let time = if self.mode == 3 { format!("{} / {}", s.n, s.time) } else if s.flags & 1 != 0 { format!("{:.2} s", s.time as f32 / 1000.0) } else { format!("DNF ({} GATES)", s.n) };
+            let time = if self.mode == 3 { format!("{} / {}", s.n, s.time) } else if self.mode == 2 { s.n.to_string() } else if s.flags & 1 != 0 { format!("{:.2} s", s.time as f32 / 1000.0) } else { format!("DNF ({} GATES)", s.n) };
             let bot = self.level_of(s.id);
             let col = if bot.is_some() { BOT } else { col };
             draw_text(&format!("{}.  {}", i + 1, self.name_of(s.id)), x + 16.0, ry, 18.0, col);
@@ -1791,7 +1878,7 @@ impl NetClient {
             draw_text(&time, x + 270.0, ry, 18.0, col);
         }
         if let Some(v) = vote {
-            draw_text("KILLS / DEATHS", x + 270.0, y + 28.0, 14.0, GREY);
+            draw_text(if self.mode == 2 { "POINTS" } else { "KILLS / DEATHS" }, x + 270.0, y + 28.0, 14.0, GREY);
             let vy = y + h - pics - 82.0;
             draw_text(touch::say("NEXT MAP  -  TAP ONE, MOST VOTES WIN", "NEXT MAP  -  PRESS [1] [2] [3], MOST VOTES WIN"), x + 16.0, vy, 15.0, GREEN);
             for i in 0..3 {

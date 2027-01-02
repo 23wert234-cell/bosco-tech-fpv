@@ -36,7 +36,7 @@ pub struct Checks {
 }
 
 impl Checks {
-    fn solid(&self, map: &str) -> Option<&Solid> {
+    pub(super) fn solid(&self, map: &str) -> Option<&Solid> {
         self.map.as_ref().filter(|m| m.0 == map)?.1.get()?.as_ref()
     }
 }

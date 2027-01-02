@@ -5042,6 +5042,17 @@ fn mp_spawn_offset(id: u32, mp_mode: u8, in_mp: bool) -> (f32, f32) {
     (angle.cos() * KAMIKAZE_RING_R, angle.sin() * KAMIKAZE_RING_R)
 }
 
+/// Which of these places is free for us.
+fn mp_seat(mp: Option<&net::NetClient>, mp_mode: u8) -> u32 {
+    let pad = active_pad().0;
+    mp.map_or(0, |m| {
+        m.free_seat(|s| {
+            let (x, z) = mp_spawn_offset(s, mp_mode, true);
+            pad + Vec3::new(x, 0.0, z)
+        })
+    })
+}
+
 fn place_on_pad_mp(d: &mut Drone, terr: &Terrain, id: u32, mp_mode: u8, in_mp: bool) {
     place_on_pad(d, terr);
     let (dx, dz) = mp_spawn_offset(id, mp_mode, in_mp);
@@ -15319,7 +15330,7 @@ async fn main() {
                 place_on_pad_mp(
                     &mut drone,
                     &terrain,
-                    mp_client.as_ref().map_or(0, |m| m.seat()),
+                    mp_seat(mp_client.as_ref(), mp_mode),
                     mp_mode,
                     mp_client.is_some(),
                 );
@@ -15378,7 +15389,7 @@ async fn main() {
             drone = Drone::new();
             drone.acro = acro;
             spawn::enter(start_key.as_deref(), set_drone_class, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles });
-            place_on_pad_mp(&mut drone, &terrain, mp_client.as_ref().map_or(0, |m| m.seat()), mp_mode, mp_client.is_some());
+            place_on_pad_mp(&mut drone, &terrain, mp_seat(mp_client.as_ref(), mp_mode), mp_mode, mp_client.is_some());
             if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 3) {
                 pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, false);
             }
@@ -15783,12 +15794,9 @@ async fn main() {
                 kami_safe_t = (kami_safe_t - dt).max(0.0);
             }
             if mp_client.is_some() && mp_mode == 2 {
-                if let Some(mp) = &mp_client {
-                    flee::step(&mut kami_targets, &flee::threats(mp, &drone), get_time() as f32, dt);
-                }
                 step_kamikaze_targets(&mut kami_targets, &terrain, dt);
-                if let Some(mp) = &mp_client {
-                    mp.sync_targets(&mut kami_targets, &terrain);
+                if let Some(mp) = &mut mp_client {
+                    mp.sync_targets(&mut kami_targets, &terrain, &drone, dt);
                 }
             }
             if let Some(bc) = blast_cam.as_mut() {
@@ -15884,7 +15892,7 @@ async fn main() {
                     touch::rest();
                 }
                 if drone.ev_respawn && mp_client.is_some() && mp_mode == 2 {
-                    let pid = mp_client.as_ref().map_or(0, |m| m.seat());
+                    let pid = mp_seat(mp_client.as_ref(), mp_mode);
                     place_on_pad_mp(&mut drone, &terrain, pid, mp_mode, true);
                     touch::rest();
                     kami_safe_t = 0.6;
@@ -15925,7 +15933,7 @@ async fn main() {
                 // Kamikaze mode: ramming another pilot's drone or a moving target triggers a blast + env destruction!
                 if mp_mode == 2 && drone.crash_t <= 0.0 && kami_safe_t <= 0.0 && !kami_blasted_this_frame {
                     let mut hit_pos: Option<(Vec3, Vec3)> = None;
-                    for pose in mp.peers.values().filter_map(|p| p.now).filter(|p| p.flags & net::proto::F_CRASHED == 0) {
+                    for pose in mp.peers.values().filter_map(|p| p.now).filter(|p| p.flags & (net::proto::F_CRASHED | net::proto::F_SAFE) == 0) {
                         let d = drone.pos - pose.pos;
                         if d.length() < 4.5 {
                             hit_pos = Some((drone.pos, d.try_normalize().unwrap_or(Vec3::Y)));
@@ -18993,6 +19001,10 @@ async fn main() {
                     let nw = measure_text(&note, None, 24, 1.0).width;
                     hud_text(&note, (sw - nw) * 0.5, sh * 0.17, 24.0, Color::new(0.55, 0.9, 1.0, 1.0));
                 }
+            }
+            if let Some((txt, col, _)) = mp_client.as_ref().and_then(|m| m.worth_now()).filter(|_| !menu) {
+                let w = measure_text(txt, None, 26, 1.0).width;
+                hud_text(txt, (sw - w) * 0.5, sh * 0.28, 26.0, *col);
             }
             if mp_notice_t > 0.0 && !menu {
                 let note = if mp_notice_txt.is_empty() {

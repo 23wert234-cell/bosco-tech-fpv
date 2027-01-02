@@ -463,6 +463,12 @@ scores belong to the pilot and run on. A crash only costs a moment.
 
 How they work and how to add a place: [docs/MINIGAMES.md](docs/MINIGAMES.md).
 
+**Kamikaze online.** A round lasts 8 minutes: 3 points for a pilot, 1 for a vehicle or target bot.
+Then there are 12 s of results, and the map with the most votes, without craters. A ram
+counts for what you had on your screen, on a slow line too, and if two blow up into each other
+both get the points. For 3 s after leaving the starting place nobody can be caught. Every
+vehicle is at the same place for all players, also when it flees.
+
 **Loadout.** DRONE > DOGFIGHT LOADOUT (or the last row of SOLO > DOGFIGHT) keeps an
 aircraft of its own for Dogfight, KAMIKAZE LOADOUT another for Kamikaze. USE GARAGE DRONE, the
 default, flies the one from DRONE > GARAGE; with OWN DRONE the rows of the garage

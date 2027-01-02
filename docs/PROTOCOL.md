@@ -65,7 +65,7 @@ A receiver ignores message types it does not know and bytes after the known fiel
 | type | name | fields | |
 |---|---|---|---|
 | 0x00 | NOP | | keeps the connection open |
-| 0x01 | HELLO | `u16` version, `u8` mode, `u64` key, `text` name, `craft`, `u8` abilities (may be missing = 0), `arms` wanted (may be missing = 0, 0) | must be first, within 10 s. Abilities: 1 can fly bots |
+| 0x01 | HELLO | `u16` version, `u8` mode, `u64` key, `text` name, `craft`, `u8` abilities (may be missing = 0), `arms` wanted (may be missing = 0, 0) | must be first, within 10 s. Abilities, added up: 1 can fly bots, 2 draws vehicles where FLIGHTS says |
 | 0x02 | STATE | `state` | up to 30 per second, 2 per second is enough while nothing moves |
 | 0x03 | PROFILE | `text` name, `craft`, `arms` wanted (may be missing = 0, 0) | after a change |
 | 0x04 | VOTE | `u8` choice 0..2 | |
@@ -113,6 +113,9 @@ never shown to others.
 | 0x96 | BALL | `u32` time, `u8` number of the serve, `u8` pause, 2 × `u32` goals, `vec3` position, velocity, spin, `u8` n, n × (`u16` id, `u8` last TOUCH that counted) | |
 | 0x97 | GOATS | `u32` time, `u8` n, n × (2 × `i16` x and z in cm, `u8` yaw, `u8` state) | |
 | 0x98 | EVENT | `u8` what, `u16` who, `u16` whom, `vec3` where, `u16` n | Mini games: 0 a cut (n: in a row), 1 a goal (n: the team, whom: the pass), 2 a goat is home (n: the pen) |
+| 0x99 | TARGETS | `u8` n, n × (`u8` target, `u16` ms ago) | Kamikaze: the targets that are gone just now |
+| 0x9a | BLASTED | `u32` targets, `u8` pilots, `u8` why | Kamikaze, to the sender of a BLAST: what it hit. 0 it counted, 1 the round was over, 2 the pilot can't have been there, 3 too far from its last pose |
+| 0x9b | FLIGHTS | `u32` time, `u8` n, n × (`u8` target, `i16` dm ahead, `i16` cm/s by which that grows, `i8` dm aside, `u8` turned round, 255 = fully) | Kamikaze, every 100 ms: vehicles that are not where their round has them. Once empty when all are back |
 
 Reject codes: 1 other version (update the game), 2 full, 3 bad message, 4 too many
 messages, 5 this key connected again. After 1 a client must not reconnect by itself.
@@ -145,14 +148,34 @@ backwards or come impossibly fast.
 **Freestyle.** Nothing but the poses.
 
 **Kamikaze.** The server passes a BLAST on if it is near the sender's last
-position, decides with the last known poses which other pilots are caught
-(8 m) and sends HIT. 3 points for a pilot, 1 for a target; standings use `n`
-for points. There are 30 targets: 12 vehicles, 6 target bots, 6 motorcycles, 6 more target bots. They follow from the map: their position is a function of
-the time since `since`. Vehicles that flee from an aircraft leave that place for a
-while; each game works that out from the poses it knows, and a BLAST names what
-it hit. After a reconnect the old BLASTs come again: skip those
+position, decides which other pilots are caught (8 m) and sends HIT. It goes by what the
+sender had on its screen: the place of the other one now, or as long ago as both lines
+and the drawing take (0.7 s at most). Two who blow up into each other both get the points. 3 points
+for a pilot, 1 for a target; standings use `n` for points.
+
+Nobody is caught at the starting place and for 3 s after leaving it, or until the own
+blast; the server sets the flag "can't be caught" in STATES itself. Pilots start on a ring of
+14 m around the pad, at `id % 12` × 30°, or at the next place where nobody is.
+
+There are 30 targets: 12 vehicles, 6 target bots, 6 motorcycles, 6 more target bots.
+They follow from the map: their round is a function of the time since `since`. Vehicles that flee
+from an aircraft leave that place for a while; where to, FLIGHTS says. The server has the
+rounds of each map (`server/src/maps/rounds.in`, made like the maps below) and only counts
+targets that the blast can have reached. TARGETS lists those that are gone, after
+joining and after every blast; BLASTED tells the sender what its blast did.
+
+A round begins with the first pilot there and ends after 8 minutes (RULES: no limit of kills,
+and the time). RACE has phase 0, 2 and 3; results stay for 12 s. Then comes the map with the most votes, or the
+same one again, always with a new epoch, so without craters.
+
+After a reconnect the old BLASTs come again: skip those
 already shown (same position). The last 512 of a map are kept until the map
-changes, with their `look`. Pilots start on a ring of 14 m around the pad, at `id % 12` × 30°.
+changes, with their `look`.
+
+0x99 to 0x9b, RACE and RULES in this mode were added without a new version number. Older games
+skip them: they work out by themselves where vehicles flee to, so the server allows their
+blasts 160 m instead of 15, and a new round is another vote for them. On an older
+server a game does it that way too, and shows no rounds.
 
 **Mini games.** Added without a new version number: mode 4, 0x0b, 0x0c and 0x94 to 0x98. A
 server from before them answers mode 4 with its default mode in WELCOME; then say so and

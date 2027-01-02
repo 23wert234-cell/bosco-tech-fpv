@@ -9,6 +9,16 @@ pub fn data(map: &str) -> Option<&'static [u8]> {
     LIST.iter().find(|m| m.0 == map).map(|m| m.1)
 }
 
+/// Where the targets of Kamikaze drive, written by the same command.
+pub fn rounds(map: &str) -> Option<super::room::flee::Rounds> {
+    use super::room::flee::Round;
+    const fn t(kind: u8, center: [f32; 2], r: [f32; 2], speed: f32, phase: f32, dir: f32) -> Round {
+        Round { kind, center, r, speed, phase, dir }
+    }
+    const LIST: &[(&str, [f32; 4], &[Round])] = include!("maps/rounds.in");
+    LIST.iter().find(|m| m.0 == map).map(|m| (m.1, m.2))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{solid::{Solid, LOOKED}, votes::MAPS};

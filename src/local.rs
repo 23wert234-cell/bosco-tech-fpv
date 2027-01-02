@@ -48,6 +48,11 @@ impl Local {
         Self::of(MINI, World::new(seed).with_bots(bots + 1, level).on_arena(at))
     }
 
+    #[cfg(test)]
+    pub fn kamikaze(map: &str) -> Local {
+        Self::of(2, World::new(1).with_targets(maps::rounds).on_map(map))
+    }
+
     fn of(mode: u8, w: World) -> Local {
         Local {
             w: Rc::new(RefCell::new(w)),

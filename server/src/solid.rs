@@ -557,6 +557,11 @@ impl Solid {
         self.ground.side > 0 && (1..=len as usize).any(|k| self.below(add(a, d, k as f32)) > SHOT_LOW)
     }
 
+    /// How high the open ground is; None where it is made of columns.
+    pub fn ground(&self, x: f32, z: f32) -> Option<f32> {
+        (self.ground.side > 0).then(|| self.ground.at(x, z))
+    }
+
     /// The rocks of real places are meshes in the game, and now and then an
     /// aircraft slips into one between two triangles.
     pub fn has_seams(&self) -> bool {
