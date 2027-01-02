@@ -1192,12 +1192,12 @@ fn medal_times(key: &str, worlds: &[WorldEntry]) -> [f32; 6] {
     }
     let lap = at.and_then(|(w, c)| {
         if w == places::CUSTOM {
-            return Some(custom::lap_time());
+            return Some((custom::lap_time(), 0.0));
         }
         let e = worlds.iter().find(|e| e.world == w).filter(|e| !e.race_laps.is_empty())?;
-        e.race_laps.get(c).copied().or_else(|| e.challenge_targets.get(c).map(|t| t / MEDAL_LAP[5])).map(|t| t + e.way_in(c)[0])
+        e.race_laps.get(c).copied().or_else(|| e.challenge_targets.get(c).map(|t| t / MEDAL_LAP[5])).map(|t| (t, e.way_in(c)[0]))
     });
-    lap.map_or(MEDAL_T, |lap| MEDAL_LAP.map(|k| half(lap * k)))
+    lap.map_or(MEDAL_T, |(lap, way)| MEDAL_LAP.map(|k| half(lap * k + way)))
 }
 
 /// HUD text with a 1.5 px dark drop shadow, so telemetry stays legible
@@ -5915,7 +5915,7 @@ struct DemoHint {
 
 /// Where its usual way takes it into a slope or a post, or past the gate so that
 /// it has to turn back: course, gate it flies to.
-const DEMO_HINTS: [(&str, usize, DemoHint); 43] = [
+const DEMO_HINTS: [(&str, usize, DemoHint); 46] = [
     ("FrostDam/HighWire", 28, DemoHint { slope: 0.42, fast: 8.0 }),
     ("FrostDam/FrostbiteRun", 5, DemoHint { slope: -0.25, fast: 10.0 }),
     ("FrostDam/FrostbiteRun", 8, DemoHint { slope: 0.0, fast: 5.0 }),
@@ -5926,8 +5926,10 @@ const DEMO_HINTS: [(&str, usize, DemoHint); 43] = [
     ("OderPowerhouse/OderTwins_BunkerHouse", 20, DemoHint { slope: -0.1, fast: 16.0 }),
     ("AlpineTarn/BarnStorm", 14, DemoHint { slope: 0.35, fast: 12.0 }),
     ("AlpineTarn/CastleKeys", 7, DemoHint { slope: -0.1, fast: 12.0 }),
+    ("AlpineTarn/CastleKeys", 24, DemoHint { slope: 0.0, fast: 7.0 }),
     ("AlpineTarn/HighTrail", 13, DemoHint { slope: 0.0, fast: 12.0 }),
     ("AlpineTarn/OuterWard", 3, DemoHint { slope: -0.2, fast: 12.0 }),
+    ("AlpineTarn/OuterWard", 15, DemoHint { slope: 0.0, fast: 9.0 }),
     ("AlpineTarn/TarnCircuit", 7, DemoHint { slope: 0.0, fast: 12.0 }),
     ("CoveTown/HilltopTour", 7, DemoHint { slope: 0.1, fast: 12.0 }),
     ("CoveTown/MastAlley", 10, DemoHint { slope: 0.0, fast: 12.0 }),
@@ -5944,6 +5946,7 @@ const DEMO_HINTS: [(&str, usize, DemoHint); 43] = [
     ("PalosVerdes/PalosVerdes_Hillside", 22, DemoHint { slope: 0.0, fast: 12.0 }),
     ("ParisSeine/Paris_TowerDive", 19, DemoHint { slope: 0.0, fast: 12.0 }),
     ("Petra/Petra_Siq", 24, DemoHint { slope: 0.1, fast: 12.0 }),
+    ("Petra/Petra_Siq", 25, DemoHint { slope: 0.2, fast: 12.0 }),
     ("PrairieRanch/EightSeconds", 0, DemoHint { slope: 0.0, fast: 12.0 }),
     ("PrairieRanch/RodeoRoundup", 0, DemoHint { slope: 0.1, fast: 12.0 }),
     ("QuarryWorks/BeltLimbo", 9, DemoHint { slope: 0.0, fast: 12.0 }),
@@ -5963,7 +5966,6 @@ const DEMO_HINTS: [(&str, usize, DemoHint); 43] = [
 
 fn demo_hint(course: &str, gate: usize) -> DemoHint {
     let usual = DemoHint { slope: 0.0, fast: 16.0 };
-    /*TMP*/ if let Ok(v) = std::env::var("HINT") { for h in v.split(';') { let f: Vec<&str> = h.split(',').collect(); if f[0] == course && f[1].parse() == Ok(gate) { return DemoHint { slope: f[2].parse().unwrap(), fast: f[3].parse().unwrap() }; } } }
     DEMO_HINTS.iter().find(|h| h.0 == course && h.1 == gate).map_or(usual, |h| h.2)
 }
 
@@ -20166,7 +20168,7 @@ mod tests {
                 });
                 for i in 0..6 {
                     // the way in of the pilots between the two, in the same steps
-                    let way = if i >= 4 || quick == 0.0 { slow * if i < 4 { MEDAL_LAP[i] } else { 1.0 } } else { quick * (slow / quick).powf(i as f32 / 4.0) };
+                    let way = if i >= 4 || best.is_none() { slow } else { quick * (slow / quick).powf(i as f32 / 4.0) };
                     assert!(now[i] >= was[i] + way - 1e-3, "{key} {}: {} was {}, {way:.1} s to the first gate", MEDAL_N[i], now[i], was[i]);
                 }
                 if let (Some(now), Some(was)) = (target_for(&key, &w, false), target_for(&key, &w, true)) {
@@ -22094,7 +22096,7 @@ mod challenge99_tests {
                 assert!(t.iter().zip(MEDAL_T).all(|(t, old)| *t >= old), "{c}: {t:?}");
                 // the first map had times of its own, more generous than these
                 if e.world == places::QUARRY {
-                    assert_eq!(t, MEDAL_LAP.map(|k| ((e.race_laps[c] + e.way_in(c)[0]) * k * 2.0 + 0.5).ceil() / 2.0));
+                    assert_eq!(t, MEDAL_LAP.map(|k| ((e.race_laps[c] * k + e.way_in(c)[0]) * 2.0 + 0.5).ceil() / 2.0));
                     continue;
                 }
                 let [slow, quick] = e.way_in(c);

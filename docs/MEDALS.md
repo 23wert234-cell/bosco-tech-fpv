@@ -19,6 +19,7 @@ top: `way_in` in data/worlds.json has the seconds from GO to the first gate, for
 pilot and for the fastest lap. The first is added to the demo pilot's lap, the second to the
 fastest lap, before the medals are worked out as in the table. So LEGEND has 1.6 x the
 quickest way there on top, SILVER all of the demo pilot's, and those between lie between.
+Where there is no fastest lap (Gravel Canyon) every medal has all of the demo pilot's way on top.
 A challenge's target has grown so much that GOLD has all of the demo pilot's way as well.
 
 A flight that earned a medal before earns it now, if it takes no longer to the first gate
