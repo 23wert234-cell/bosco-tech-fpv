@@ -397,6 +397,12 @@ fn bits(v: impl IntoIterator<Item = f32>) -> Vec<u32> {
     v.into_iter().map(f32::to_bits).collect()
 }
 
+/// For `shaders::check`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn check() {
+    light();
+}
+
 fn light() -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams};
     let blend = BlendState::new(Equation::Add, BlendFactor::Value(BlendValue::SourceAlpha), BlendFactor::One);

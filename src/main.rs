@@ -5915,7 +5915,7 @@ struct DemoHint {
 
 /// Where its usual way takes it into a slope or a post, or past the gate so that
 /// it has to turn back: course, gate it flies to.
-const DEMO_HINTS: [(&str, usize, DemoHint); 46] = [
+const DEMO_HINTS: [(&str, usize, DemoHint); 48] = [
     ("FrostDam/HighWire", 28, DemoHint { slope: 0.42, fast: 8.0 }),
     ("FrostDam/FrostbiteRun", 5, DemoHint { slope: -0.25, fast: 10.0 }),
     ("FrostDam/FrostbiteRun", 8, DemoHint { slope: 0.0, fast: 5.0 }),
@@ -5954,6 +5954,8 @@ const DEMO_HINTS: [(&str, usize, DemoHint); 46] = [
     ("QuarryWorks/RailAndRoad", 17, DemoHint { slope: 0.0, fast: 12.0 }),
     ("QuarryWorks/RoundTrip", 10, DemoHint { slope: 0.0, fast: 12.0 }),
     ("QuarryWorks/ValleyLoop", 3, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("QuarryWorks/WorksTour", 18, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("QuarryWorks/YardSlalom", 5, DemoHint { slope: 0.0, fast: 12.0 }),
     ("QuarryWorks/YardSlalom", 7, DemoHint { slope: 0.0, fast: 12.0 }),
     ("RedLode/CageDrop", 6, DemoHint { slope: 0.0, fast: 12.0 }),
     ("RedLode/HeadframeHustle", 3, DemoHint { slope: 0.1, fast: 12.0 }),
