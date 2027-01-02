@@ -3720,7 +3720,8 @@ void main() {
     float beehive = smoothstep(0.35, 0.95, bad);
     if (beehive > 0.001) {
         vec2 streak_cell = vec2(floor(uv.x * 160.0), floor(uv.y * 240.0));
-        float streak_n = h21(streak_cell + floor(u_time * 30.0) * vec2(13.7, 7.3));
+        // (small numbers: with large ones h21 runs out of digits and makes a grid)
+        float streak_n = h21(streak_cell + mod(floor(u_time * 30.0), 89.0) * vec2(1.37, 0.73));
         col += step(1.0 - beehive * beehive * 0.004, streak_n) * (0.16 + bad * 0.24) * u_on.x;
         col -= step(streak_n, beehive * beehive * 0.002) * 0.16 * u_on.x;
     }
@@ -14018,8 +14019,9 @@ async fn main() {
             // before the first words to the server, which tell it
             mp.set_profile(&mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt), mp_profile.loadouts.arms());
             mp.poll(if paused && mp.is_solo() { 0.0 } else { dt });
-            // dev hook: BOSCO_RUSH=<n> lets so much more time pass in SOLO
-            if mp.is_solo() {
+            // dev hook: BOSCO_RUSH=<n> lets so much more time pass in SOLO,
+            // with --benchmark only until it measures
+            if mp.is_solo() && bench.as_ref().is_none_or(light::Bench::warms) {
                 (0..rush).for_each(|_| mp.poll(dt));
             }
             let wanted = mp.map_to_load().map(|m| worlds.iter().position(|w| w.world == m).ok_or(m));
@@ -18942,7 +18944,9 @@ async fn main() {
         // (small quads sag a good deal in every punch)
         let low_v = if is_wing(set_drone_class) { 3.10 } else { 2.90 };
         let low_batt = drone.soc < 0.12 || cell_v < low_v || (amps < 10.0 && cell_v < 3.45);
-        let blink = (get_time() * 3.0) as i64 % 2 == 0;
+        // (steady with REDUCED FLASHES in a FRONT, like all of its warnings)
+        let calm = front_on && boom::prefs().soft;
+        let blink = calm || (get_time() * 3.0) as i64 % 2 == 0;
         // a wing glides with its motor off, so only the switch counts there
         let armed = if is_wing(set_drone_class) { drone.armed } else { drone.rpm > 2000.0 && !drone.on_pad };
         let mah_used = ((1.0 - drone.soc).clamp(0.0, 1.0) * drone.batt_mah) as u32;
@@ -19210,7 +19214,7 @@ async fn main() {
                     "T H R O T T L E  T O  L A U N C H"
                 } else if wing::stall_warning(&drone) && (get_time() * 8.0) as i64 % 2 == 0 {
                     "S T A L L"
-                } else if (get_time() * 4.0) as i64 % 2 == 0 {
+                } else if calm || (get_time() * 4.0) as i64 % 2 == 0 {
                     cockpit.text()
                 } else {
                     ""
