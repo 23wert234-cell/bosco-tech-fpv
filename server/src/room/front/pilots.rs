@@ -263,11 +263,11 @@ impl Room {
         let (scouts, hunters) = (team(SCOUT), team(INTERCEPTOR));
         let (a, b) = (self.front.f(), self.front.f());
         let at = self.front.field.as_ref().map_or([0.0; 3], |f| f.starts[side as usize][0]);
-        if scouts == 0 && a < 0.3 {
+        if self.front.more && scouts == 0 && a < 0.3 {
             return (SCOUT, self.front_prey(SCOUT, side, at, now));
         }
         // somebody is over the own half
-        if hunters == 0 && b < 0.3 {
+        if self.front.more && hunters == 0 && b < 0.3 {
             if let p @ Some(Prey::Pilot(_)) = self.front_prey(INTERCEPTOR, side, at, now) {
                 return (INTERCEPTOR, p);
             }

@@ -94,6 +94,8 @@ pub const D_HOME: u8 = 6;
 pub const GO: u8 = 0;
 pub const GO_WAIT: u8 = 1;
 pub const GO_EMPTY: u8 = 2;
+/// this server has no such drone
+pub const GO_NONE: u8 = 3;
 
 // bits of a thing in THINGS
 pub const T_ALIVE: u8 = 1;
@@ -204,6 +206,9 @@ pub struct Front {
     told_all: u32,
     told_front: Option<S2C>,
     was: Vec<[(u8, i16); 2]>,
+    /// with scouts, interceptors and guns; without them LAYOUT has no gun, by
+    /// which a game knows
+    pub more: bool,
     pub fill: usize,
     pub level: u8,
     rng: u64,
@@ -297,6 +302,13 @@ impl World {
     pub fn with_front_bots(mut self, fill: usize, level: u8) -> World {
         let f = &mut self.rooms[FRONT as usize].front;
         (f.fill, f.level) = (fill.min(24), level.min(MIXED));
+        self
+    }
+
+    /// Scouts, interceptors and guns are for a later release.
+    #[allow(dead_code)]
+    pub fn with_front_more(mut self) -> World {
+        self.rooms[FRONT as usize].front.more = true;
         self
     }
 
@@ -411,6 +423,9 @@ impl Room {
     /// A pilot is at the starting place and wants a drone.
     pub(super) fn on_launch(&mut self, id: u16, kind: u8, now: u32) {
         let Some(p) = self.players.get_mut(&id).filter(|_| self.mode == FRONT && (kind as usize) < DRONES.len()) else { return };
+        if !self.front.more && matches!(kind, SCOUT | INTERCEPTOR) {
+            return p.out.send(&S2C::Go { id, kind, why: GO_NONE });
+        }
         p.front.wants = Some(kind);
         self.equip_front(id, now);
     }
@@ -692,7 +707,10 @@ impl Room {
         }
         // no ground is as good from both ends: they are drawn anew each time
         let turned = self.front.f() < 0.5;
-        let f = self.checks.field(turned).cloned();
+        let mut f = self.checks.field(turned).cloned();
+        if let Some(f) = f.as_mut().filter(|_| !self.front.more) {
+            f.spots.retain(|s| !matches!(s.kind, GUN | DECOY_GUN));
+        }
         if f.is_none() {
             eprintln!("front: no room on {}", self.vote.current);
         }

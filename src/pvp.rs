@@ -449,8 +449,8 @@ impl Pvp {
         self.guns.kind = kind;
         let free = ray(sc, d.pos, dir, g.range);
         self.aim = d.pos + dir * free;
-        let play = |s: &Option<Sound>, v: f32| {
-            if let Some(s) = s.as_ref().filter(|_| v * vol > 0.01) {
+        let play = |s: Option<&Sound>, v: f32| {
+            if let Some(s) = s.filter(|_| v * vol > 0.01) {
                 play_sound(s, PlaySoundParams { looped: false, volume: v * vol });
             }
         };
@@ -497,11 +497,11 @@ impl Pvp {
                 S2C::Hurt { victim, by, from, .. } => {
                     if by == mp.id {
                         self.mark = (0.25, false);
-                        play(&self.hit_snd, 0.6);
+                        play(self.hit_snd.as_ref(), 0.6);
                     }
                     if victim == mp.id {
                         self.hurt.push((from.into(), 0.0));
-                        play(&self.hit_snd, 0.35);
+                        play(self.hit_snd.as_ref(), 0.35);
                     } else if let Some(n) = mp.peers.get(&victim).and_then(|p| p.now) {
                         self.sparks(n.pos, 4, 5.0);
                     }
@@ -509,7 +509,7 @@ impl Pvp {
                 S2C::Kill { victim, by, shot } => {
                     if by == mp.id {
                         self.mark = (0.7, true);
-                        play(&self.hit_snd, 0.9);
+                        play(self.hit_snd.as_ref(), 0.9);
                     }
                     if victim == mp.id {
                         down = Some(mp.name_of(by).to_string()).filter(|_| shot);
@@ -547,19 +547,19 @@ impl Pvp {
         self.hurt.push((from, 0.0));
     }
 
-    fn sound(&self, kind: u8) -> &Option<Sound> {
-        self.shot_snd.get(kind as usize).unwrap_or(&self.shot_snd[0])
+    fn sound(&self, kind: u8) -> Option<&Sound> {
+        self.shot_snd.get(kind as usize).or(self.shot_snd.first())?.as_ref()
     }
 
     /// A single shot to listen to.
     pub fn sample(&self, kind: u8, volume: f32) {
-        if let Some(s) = self.sound(kind).as_ref().filter(|_| volume > 0.01) {
+        if let Some(s) = self.sound(kind).filter(|_| volume > 0.01) {
             play_sound(s, PlaySoundParams { looped: false, volume });
         }
     }
 
     pub fn bang(&self, volume: f32) {
-        if let Some(s) = self.sound(0).as_ref().filter(|_| volume > 0.01) {
+        if let Some(s) = self.sound(0).filter(|_| volume > 0.01) {
             play_sound(s, PlaySoundParams { looped: false, volume });
         }
     }

@@ -998,7 +998,6 @@ impl Build {
     /// Box whose top has other half axes than its foot.
     #[allow(clippy::too_many_arguments)]
     fn taper(&mut self, c: Vec3, u: Vec3, w: Vec3, u1: Vec3, w1: Vec3, h: f32, m: Mat, uv: Option<Vec2>) {
-        #[cfg(test)]
         if u == u1 && w == w1 {
             self.boxed(c - u - w, [u * 2.0, w * 2.0, Vec3::Y * h]);
         }

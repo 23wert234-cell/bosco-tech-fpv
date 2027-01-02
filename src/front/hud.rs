@@ -67,7 +67,7 @@ fn icon(kind: u8, p: Vec2, r: f32, c: Color) {
 impl FrontGame {
     /// As the map of the pilot sees it: marked now, or seen once.
     fn shows(&self, t: &Seen) -> bool {
-        t.is(rules::T_ALIVE) && (t.side == self.side || t.is(rules::T_MARKED) || t.known && !field::drives(t.kind) && !(t.is(rules::T_KNOWN)))
+        t.is(rules::T_ALIVE) && (t.side == self.side || t.is(rules::T_MARKED) || (t.known || !self.more()) && !field::drives(t.kind) && !t.is(rules::T_KNOWN))
     }
 
     /// Over the picture, in the units of the flight display.
@@ -170,10 +170,11 @@ impl FrontGame {
     /// Which drone it shall be, on the ground.
     fn choice(&self, mp: &NetClient, y: f32, pad: bool) {
         let w = screen_width();
+        let n = if self.more() { 4 } else { 2 };
         let cell = ((w - 40.0) / 4.0).min(168.0);
-        let x = w * 0.5 - cell * 2.0;
-        draw_rectangle(x - 6.0, y - 26.0, cell * 4.0 + 12.0, 74.0, Color::new(0.04, 0.05, 0.07, 0.72));
-        for (i, n) in rules::DRONES.iter().enumerate() {
+        let (x, bw) = (w * 0.5 - cell * n as f32 * 0.5, measure_text(FOR[1], None, if w < 720.0 { 12 } else { 15 }, 1.0).width.max(cell * 4.0) + 12.0);
+        draw_rectangle((w - bw) * 0.5, y - 26.0, bw, 74.0, Color::new(0.04, 0.05, 0.07, 0.72));
+        for (i, n) in rules::DRONES.iter().enumerate().take(n) {
             let on = self.want == i as u8;
             let cx = x + cell * i as f32;
             if on {
@@ -187,7 +188,7 @@ impl FrontGame {
         }
         let size = if w < 720.0 { 12.0 } else { 15.0 };
         mid(FOR[self.want as usize & 3], y + 26.0, size, GREY);
-        let how = touch::say("TAP THE BLAST BUTTON FOR ANOTHER DRONE", if pad { "ROLL STICK OR BLAST BUTTON: ANOTHER DRONE" } else { "1 2 3 4: ANOTHER DRONE" });
+        let how = touch::say("TAP THE BLAST BUTTON FOR ANOTHER DRONE", if pad { "ROLL STICK OR BLAST BUTTON: ANOTHER DRONE" } else { if n == 4 { "1 2 3 4: ANOTHER DRONE" } else { "1 2: ANOTHER DRONE" } });
         mid(how, y + 43.0, size, GREY);
         let (t, c) = if self.have == Some(self.want) {
             if mp.moment().3 == P_RUNNING { ("READY  -  TAKE OFF", GREEN) } else { ("READY", GREEN) }
@@ -223,8 +224,7 @@ impl FrontGame {
             let tw = measure_text(&text, None, 15, 1.0).width;
             hud_text(&text, p.x - tw * 0.5, p.y - r - 5.0, 15.0, c);
         }
-        // a pilot of the own side who is in trouble is no use here; what the
-        // enemy flies nearby is
+        // what the enemy flies nearby
         for t in mp.mini.scores.iter().filter(|t| t.side != self.side) {
             let Some(n) = mp.peers.get(&t.id).and_then(|p| p.now).filter(|n| n.flags & (F_CRASHED | F_ON_PAD) == 0 && n.pos.distance(d.pos) < 90.0) else { continue };
             if let Some(p) = on(n.pos) {

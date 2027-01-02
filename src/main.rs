@@ -16180,6 +16180,7 @@ async fn main() {
             }
         }
         if let Some(mp) = mp_client.as_mut().filter(|_| front_on && !paused) {
+            front.demo(&mut drone, mp, &terrain, set_cam_tilt, dt);
             let free = !menu && !overlay && !typing && cal_phase == 0 && !is_key_down(KeyCode::Tab) && !mp.voting();
             let pick = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4].into_iter().position(is_key_pressed).map(|k| k as u8);
             let keys = front::Keys { pick: pick.filter(|_| free), next: boom_key, roll: if free { rol } else { 0.0 }, idle: thr < 0.08 };

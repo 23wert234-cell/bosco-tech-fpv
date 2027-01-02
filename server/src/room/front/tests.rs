@@ -37,9 +37,10 @@ struct Round {
 }
 
 /// Bots alone; one pilot a side who stays on the ground keeps the room open.
-fn round(map: &str, seed: u64, level: u8) -> Round {
+fn round(map: &str, seed: u64, level: u8, more: bool) -> Round {
     let mut s = Sim::new(FRONT);
     s.w = World::new(seed).with_check(checks::Check::On, maps::data).with_front_bots(12, level).on_map(map);
+    s.w.rooms[FRONT as usize].front.more = more;
     s.w.wait_for_map(FRONT);
     s.now = (seed as u32).wrapping_mul(7_919);
     let (a, b) = (s.join(1), s.join(2));
@@ -78,7 +79,8 @@ fn rounds_of_bots_end_and_both_sides_win() {
     for m in maps {
         for seed in 0..n {
             let t = std::time::Instant::now();
-            let r = round(m, seed * 31 + 5, MIXED);
+            let more = std::env::var("MORE").is_ok();
+            let r = round(m, seed * 31 + 5, MIXED, more);
             println!("T {m} {seed}: {r:?} {} ms", t.elapsed().as_millis());
             won[r.won as usize] += 1;
             assert!(r.secs <= ROUND_MS / 1000 + 1);
@@ -94,7 +96,7 @@ fn rounds_of_bots_end_and_both_sides_win() {
 fn a_round_with_12_games_on_real_lines() {
     use super::super::lines::*;
     let mut s = Sim::new(FRONT);
-    s.w = World::new(3).with_check(checks::Check::On, maps::data).with_front_bots(12, MIXED).on_map("OldForge");
+    s.w = World::new(3).with_check(checks::Check::On, maps::data).with_front_bots(12, MIXED).with_front_more().on_map("OldForge");
     s.w.wait_for_map(FRONT);
     let land = Solid::read(maps::data("OldForge").unwrap()).unwrap();
     let mut r = Rng(77);
@@ -159,7 +161,7 @@ fn a_round_with_12_games_on_real_lines() {
                 if since(now, m.asked) > 2_100 {
                     // at the starting place again
                     (g.pos, g.jump, g.flags, m.asked) = (map(l.starts[side as usize][k]), g.jump.wrapping_add(1), F_ARMED | F_ON_PAD, now);
-                    g.say(C2S::Launch(if k == 3 { SCOUT } else { RADIO }), now, &mut r);
+                    g.say(C2S::Launch(if k == 3 { SCOUT } else if k % 4 == 1 { FIBRE } else { RADIO }), now, &mut r);
                 }
                 continue;
             }
@@ -169,7 +171,7 @@ fn a_round_with_12_games_on_real_lines() {
             }
             let open = |t: u8| m.alive.get(&t).is_some_and(|a| a.0 & T_ALIVE != 0);
             if m.target.is_none_or(|t| !open(t)) {
-                let all: Vec<u8> = (0..28).filter(|&t| l.things[t as usize].1 != side && !drives(l.things[t as usize].0) && open(t)).collect();
+                let all: Vec<u8> = (0..l.things.len() as u8).filter(|&t| l.things[t as usize].1 != side && !drives(l.things[t as usize].0) && open(t)).collect();
                 m.target = (!all.is_empty()).then(|| all[(r.f() * all.len() as f32) as usize]);
             }
             let Some(t) = m.target else { continue };

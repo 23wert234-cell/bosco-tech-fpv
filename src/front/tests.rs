@@ -16,7 +16,7 @@ fn a_net_and_a_cage_are_open_at_the_back_only() {
     for (kind, out, at) in [(field::POST, 9.0, 1.0), (field::CARRIER, 7.0, 1.2)] {
         let t = seen(kind);
         let world = |p: Vec3| t.at + Quat::from_rotation_y(t.yaw) * p;
-        let edge = if kind == field::POST { 4.6 } else { 3.3 };
+        let edge = if kind == field::POST { 4.6 } else { 3.5 };
         // just inside from behind: nothing yet; from the front and above: the net
         assert!(!t.stops(world(vec3(0.3, at, out)), world(vec3(0.3, at, edge))), "behind {kind}");
         assert!(t.stops(world(vec3(0.3, at, -out)), world(vec3(0.3, at, -edge))), "front {kind}");

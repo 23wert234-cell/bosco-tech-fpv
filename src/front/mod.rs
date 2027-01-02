@@ -226,10 +226,22 @@ impl FrontGame {
         !self.off && (self.have != Some(self.want) || mp.start_in().is_none_or(|t| t > 0.0) || mp.moment().3 != P_RUNNING)
     }
 
+    /// Scouts, interceptors and guns: servers with them have guns on the field.
+    fn more(&self) -> bool {
+        self.field.as_ref().is_some_and(|f| f.spots.iter().any(|s| s.kind == field::GUN))
+    }
+
     /// Aircraft that fly forwards only are too fast for a fibre.
-    fn next_kind(&self, class: usize, from: u8) -> u8 {
-        let n = (from + 1) % rules::DRONES.len() as u8;
-        if n == rules::FIBRE && is_wing(class) { n + 1 } else { n }
+    fn offers(&self, class: usize, k: u8) -> bool {
+        match k {
+            rules::RADIO => true,
+            rules::FIBRE => !is_wing(class),
+            _ => k < 4 && self.more(),
+        }
+    }
+
+    fn next_kind(&self, class: usize, dir: u8) -> u8 {
+        (1..=4).map(|i| (self.want + dir * i) % 4).find(|k| self.offers(class, *k)).unwrap_or(rules::RADIO)
     }
 
     /// To a free starting place of the own side.
@@ -268,6 +280,32 @@ impl FrontGame {
         if let Some((at, rot, _)) = self.spawn.filter(|_| self.holds(mp) && d.crash_t <= 0.0) {
             (d.pos, d.rot, d.vel) = (at, rot, Vec3::ZERO);
         }
+    }
+
+    /// Dev hook BOSCO_DEMO: flies to things of the others by itself, without a
+    /// flight model; BOSCO_DEMO=1 takes the fibre.
+    pub fn demo(&mut self, d: &mut Drone, mp: &NetClient, terr: &Terrain, tilt: usize, dt: f32) {
+        let Ok(v) = hook::var("BOSCO_DEMO") else { return };
+        self.want = if v == "1" && !is_wing(d.class) { rules::FIBRE } else { rules::RADIO };
+        if self.field.is_none() || self.holds(mp) || d.crash_t > 0.0 {
+            return;
+        }
+        let first = self.things.iter().filter(|t| t.side != self.side && t.is(rules::T_ALIVE) && !field::drives(t.kind));
+        let Some(t) = first.min_by(|a, b| a.at.distance(d.pos).total_cmp(&b.at.distance(d.pos))) else { return };
+        let (far, behind) = ((t.at - d.pos).with_y(0.0).length(), t.at + Quat::from_rotation_y(t.yaw) * vec3(0.0, 1.0, 20.0));
+        // round to the open side, then in
+        let q = t.local(d.pos);
+        let to = if q.z > 9.0 && q.x.abs() < 3.0 { t.at + Vec3::Y } else { behind };
+        let high = (terr.height(d.pos.x, d.pos.z) + if far > 40.0 { 9.0 } else { 5.0 }).max(to.y);
+        let to = if to == behind { to.with_y(high) } else { to };
+        let want = (to - d.pos).normalize_or(Vec3::Y) * 15.0;
+        d.vel += (want - d.vel).clamp_length_max(26.0 * dt);
+        d.pos += d.vel * dt;
+        (d.on_pad, d.armed, d.rpm) = (false, true, RPM_FULL * 0.55);
+        let v = d.vel;
+        let deg = if is_wing(d.class) { wing::CAM_TILTS[tilt] } else { CAM_TILTS[tilt] };
+        let q = orient((-v.x).atan2(-v.z), v.y.atan2(v.x.hypot(v.z)) - deg.to_radians() - 0.08, 0.0);
+        d.rot = d.rot.slerp(q, (5.0 * dt).min(1.0)).normalize();
     }
 
     /// What is heavier flies slower; outside of the flight model.
@@ -324,7 +362,8 @@ impl FrontGame {
         let t = self.time;
         let gap = (t * 5.3).sin() * (t * 13.1).sin() * (t * 2.9).cos();
         let gone = l < 0.2 && gap > 0.12 + 1.6 * l;
-        Some(if gone { 0.02 } else { 0.06 + 0.94 * s * (0.94 + 0.06 * (t * 31.0).sin()) })
+        // (a good link is clean: no flicker at all)
+        Some(if gone { 0.02 } else { 0.06 + 0.94 * s * (1.0 - 0.12 * (1.0 - s) * (1.0 + (t * 31.0).sin())) })
     }
 
     fn cut(&mut self, id: u16) {
@@ -561,17 +600,15 @@ impl FrontGame {
         }
         self.rolled = if k.idle && k.roll.abs() > 0.7 { self.rolled + dt } else { 0.0 };
         let stick = self.rolled >= 0.25 && self.rolled - dt < 0.25;
-        if let Some(p) = k.pick.filter(|p| *p < 4 && !(*p == rules::FIBRE && is_wing(d.class))) {
+        if let Some(p) = k.pick.filter(|p| self.offers(d.class, *p)) {
             self.want = p;
         } else if k.next || stick && k.roll > 0.0 {
-            self.want = self.next_kind(d.class, self.want);
+            self.want = self.next_kind(d.class, 1);
         } else if stick {
-            for _ in 0..rules::DRONES.len() - 1 - is_wing(d.class) as usize {
-                self.want = self.next_kind(d.class, self.want);
-            }
+            self.want = self.next_kind(d.class, 3);
         }
-        if self.want == rules::FIBRE && is_wing(d.class) {
-            self.want = rules::RADIO;
+        if !self.offers(d.class, self.want) || self.why == rules::GO_NONE {
+            (self.want, self.why) = (rules::RADIO, 0);
         }
         let t = mp.seconds();
         // its first pose there has to be with the server
