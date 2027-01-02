@@ -4,7 +4,7 @@
 A game for Linux, written in Rust. It also runs in a browser, on phones too.
 
 **[Download for Linux](https://github.com/23wert234-cell/bosco-tech-fpv/releases/download/appimage-latest/Bosco-Tech-FPV-x86_64.AppImage)**
-· [How to play](docs/PLAYING.md) · [Multiplayer](docs/MULTIPLAYER.md) · [Install from source](docs/INSTALL.md)
+· [How to play](docs/PLAYING.md) · [Install](#install) · [Multiplayer](docs/MULTIPLAYER.md) · [Host a server](docs/SERVER.md)
 
 ![Nine of the 24 maps](docs/maps.jpg)
 
@@ -20,22 +20,37 @@ A game for Linux, written in Rust. It also runs in a browser, on phones too.
 - **Real flight physics:** measured motor curves, a battery that sags, wind, prop wash and crashes.
 - **Keyboard, gamepad, touch sticks or your own FPV radio** (EdgeTX and OpenTX).
 
-## Start
+## Install
 
-Download the [AppImage](https://github.com/23wert234-cell/bosco-tech-fpv/releases/download/appimage-latest/Bosco-Tech-FPV-x86_64.AppImage)
-(64-bit Linux), then:
+There are two ways. Both end with the same game, and both update under HOME > UPDATE.
+
+### Option 1: download it
+
+For any 64-bit Linux, nothing to compile. Get the
+[AppImage](https://github.com/23wert234-cell/bosco-tech-fpv/releases/download/appimage-latest/Bosco-Tech-FPV-x86_64.AppImage), then:
 
 ```sh
 chmod +x Bosco-Tech-FPV-x86_64.AppImage
 ./Bosco-Tech-FPV-x86_64.AppImage
 ```
 
+### Option 2: git clone and install.sh
+
+For Arch, Debian, Ubuntu and Fedora. It installs what is needed, builds the game and puts it
+into your app menu:
+
+```sh
+git clone https://github.com/23wert234-cell/bosco-tech-fpv.git
+cd bosco-tech-fpv
+./install.sh
+```
+
+Other systems, building by hand, Windows and removing: [INSTALL.md](docs/INSTALL.md).
+
+### First flight
+
 1. Say what you fly with: GAMEPAD, FPV RADIO or SKIP for the keyboard.
 2. New to FPV? Take HOME > TRAINING.
-3. Newer versions are under HOME > UPDATE.
-
-[Build it yourself](docs/INSTALL.md#install-and-run) on Arch, Debian, Fedora and others.
-Windows can be built from source, but nobody has tested it fully on a real PC yet.
 
 ## Controls
 
@@ -56,10 +71,6 @@ Everything can be changed in OPTIONS > CONTROLS. More in [How to play](docs/PLAY
 **FPV radio:** plug it in, choose USB JOYSTICK (HID) on its screen and set the USB joystick
 mode to CLASSIC ([details](docs/PLAYING.md#first-launch)).
 
-## Race gates
-
-![The start gate before and now, by day and at night](docs/pr/gates.jpg)
-
 ## Aircraft
 
 Sizes, weights and measurements are in [DRONES.md](docs/DRONES.md).
@@ -77,21 +88,40 @@ Choose a landscape, click gates onto the ground, add buildings and ramps, and pr
 
 ![The map editor](docs/pr/editor.jpg)
 
-## Your own server
+## Host your own server
+
+You need Linux, `git` and [Docker with Compose](https://docs.docker.com/compose/install/).
+This clones the game into a folder called `bosco-mp` and starts everything from there:
 
 ```sh
+git clone https://github.com/23wert234-cell/bosco-tech-fpv.git bosco-mp
+cd bosco-mp
 docker compose up -d --build
 ```
 
-This starts the game servers and the browser version. Settings and ports are in
-[MULTIPLAYER.md](docs/MULTIPLAYER.md), the browser version in [web/README.md](web/README.md).
+| | Address |
+|---|---|
+| Downloaded game | MULTIPLAYER > SERVER ADDRESS: `your-server:7777`, for all modes |
+| Browser | `http://127.0.0.1:8090` on the server itself |
+
+**Update it later,** in the same folder:
+
+```sh
+cd bosco-mp
+git pull origin main
+docker compose up -d --build --force-recreate --remove-orphans
+```
+
+Opening it to friends, the browser version on other devices, bots, all settings and what to do
+if it doesn't work: **[the server guide](docs/SERVER.md)**.
 
 ## More to read
 
 | | |
 |---|---|
 | [How to play](docs/PLAYING.md) | controls, menus, settings, races, crashes, planes |
-| [Multiplayer](docs/MULTIPLAYER.md) | Dogfight, guns, bots, servers |
+| [Multiplayer](docs/MULTIPLAYER.md) | Dogfight, guns, bots |
+| [Host a server](docs/SERVER.md) | start, join, update, settings |
 | [Mini games](docs/MINIGAMES.md) | rules, and how to add a place |
 | [Custom maps](docs/CUSTOM_MAPS.md) | the editor, keys, file format |
 | [Maps](docs/PLACES.md) | every map, its data and its sources |

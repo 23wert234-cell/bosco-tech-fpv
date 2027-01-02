@@ -106,7 +106,7 @@ test("texts send nobody to a page that is not there", () => {
     const read = f => fs.readFileSync(__dirname + "/../" + f, "utf8");
     const rust = read("src/pages.rs"), page = read("web/touch.js");
     let n = 0;
-    for (const f of ["web/touch.js", "web/README.md", "README.md", "docs/PLAYING.md", "docs/INSTALL.md", "docs/MULTIPLAYER.md", "docs/UI_SIZE.md", "docs/CUSTOM_MAPS.md", "src/main.rs", "src/pause.rs", "src/down.rs", "src/alarms.rs"]) {
+    for (const f of ["web/touch.js", "web/README.md", "README.md", "docs/PLAYING.md", "docs/INSTALL.md", "docs/MULTIPLAYER.md", "docs/SERVER.md", "docs/UI_SIZE.md", "docs/CUSTOM_MAPS.md", "src/main.rs", "src/pause.rs", "src/down.rs", "src/alarms.rs"]) {
         for (const [all, tab, name, row] of read(f).matchAll(/\b(SOLO|MULTIPLAYER|DRONE|CREATE|CREATION|OPTIONS)\s>\s([A-Z][A-Z& ]*[A-Z])(?:\s>\s([A-Z][A-Z\s]*[A-Z])\b)?/g)) {
             n++;
             assert.ok(rust.includes(`"${tab}"`) && rust.includes(`entry("${name}"`), `${f}: ${all}`);

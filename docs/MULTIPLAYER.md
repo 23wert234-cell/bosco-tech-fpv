@@ -1,6 +1,6 @@
 # Multiplayer
 
-Dogfight, mini games, bots, and how to run a server. Back to the [README](../README.md).
+Dogfight, mini games and bots. To host a server: [SERVER.md](SERVER.md). Back to the [README](../README.md).
 
 MULTIPLAYER in the menu: set a pilot name and the server address
 (`host:port`), then pick racing, freestyle, kamikaze, dogfight or the mini games. Everybody on a server
@@ -85,24 +85,9 @@ they fight. The levels differ in skill only:
 | `ACE` | aims well from far, watches its heat, always moving; still has lapses |
 | `MIXED` | some of each |
 
-A server for all modes:
+## The server
 
-```sh
-MP_BIND=127.0.0.1:7777 cargo run --release --manifest-path server/Cargo.toml
-docker compose up -d --build     # or one per mode, ports 7777 to 7780
-```
-
-| Server variable | |
-|---|---|
-| `MP_BIND` | address and port, `0.0.0.0:7777` |
-| `MP_MODE` | mode of clients that don't ask for one (never `DOGFIGHT` or the mini games) |
-| `MP_WEB_DIR` | also serve these files, e.g. the browser version |
-| `MP_MAX_CONNS`, `MP_MAX_PER_IP` | 512 and 32 connections |
-| `MP_TRUST_PROXY=1` | take addresses from `X-Forwarded-For`; only behind a proxy |
-| `MP_BOTS` | Dogfight: bots join until there are this many pilots, 0 (none) to 8 |
-| `MP_MINI_BOTS` | the same for the mini games, 4 unless set |
-| `MP_BOT_LEVEL` | `EASY`, `MEDIUM`, `HARD`, `ACE` or `MIXED` (the default) |
-| `MP_CHECK` | `on` (the default): shots through walls and impossible movements don't count; `log`: they are only noted in the log; `off` |
+How to host one, with all settings: [SERVER.md](SERVER.md).
 
 The server has no flight model, so the game of one of the pilots flies the bots. While
 all pilots have games from before the bots, there are none.

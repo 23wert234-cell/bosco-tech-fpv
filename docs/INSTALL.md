@@ -33,6 +33,25 @@ videos). By default, and where nobody can answer, they stay in
 
 For the AppImage, delete the file; your files stay in the folder named above.
 
+## Install with install.sh
+
+```sh
+git clone https://github.com/23wert234-cell/bosco-tech-fpv.git
+cd bosco-tech-fpv
+./install.sh
+```
+
+It works on Arch, Debian, Ubuntu, Fedora and systems made from them. The script
+
+1. installs what the game needs, and asks for your password for that,
+2. gets Rust 1.87 or newer if it is missing (it asks before it removes another Rust),
+3. builds the game, which takes some minutes,
+4. puts Bosco Tech FPV and Update Bosco Tech FPV into your app menu, and the command
+   `~/.local/bin/bosco-tech-fpv`.
+
+Keep the folder: the game runs from it. To update, use HOME > UPDATE in the game, the entry
+in the app menu, or `~/.local/bin/bosco-tech-fpv --update`.
+
 ## Install and run
 
 You need a 64-bit Linux with a desktop (X11 or Wayland), a Rust compiler and
