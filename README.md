@@ -486,7 +486,8 @@ others to push the line towards them, within 9 minutes. Each attack costs a dron
 ones. On the ground pick the next one with `1` `2`, the blast button, or the roll stick while the
 throttle is down: RADIO is fast, but its picture breaks up far out, behind hills and near jammers;
 FIBRE can't be jammed, but is slower, has 600 m and tears when it is pulled around too many corners.
-Nets and cages hold a blast, their backs are open. The static is even with REDUCED FLASHES on. All
+Nets and cages hold a blast, their backs are open. With REDUCED FLASHES on (OPTIONS) the static of a weak link neither flickers nor jumps, and no
+warning blinks. All
 rules: [docs/FRONT.md](docs/FRONT.md).
 
 ![Kamikaze before, and the Front: under a net, next to a jammer, a convoy, trenches, the end of a round](docs/pr/front.jpg)

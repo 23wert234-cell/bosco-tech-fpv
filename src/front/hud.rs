@@ -94,7 +94,7 @@ impl FrontGame {
         }
         // left of the middle what the link is worth, right of it the charge
         let y = h * 0.60;
-        let blink = (self.time * 4.0).fract() < 0.6;
+        let blink = crate::boom::prefs().soft || (self.time * 4.0).fract() < 0.6;
         match self.have {
             Some(rules::FIBRE) => {
                 let c = if self.fibre < 120 || self.corners + 2 >= rules::CORNERS { AMBER } else { WHITE };

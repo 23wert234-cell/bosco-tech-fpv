@@ -92,15 +92,24 @@ fn rounds_of_bots_end_and_both_sides_win() {
 
 /// A whole round of 12 games on lines up to 150 ms with bots for the rest. The
 /// games fly to what they see and let go there, as people do.
+/// Every so many messages one gets lost and comes 250 to 500 ms late, with all
+/// after it. `LINES=1`: bad lines too, and more rounds.
 #[test]
 fn a_round_with_12_games_on_real_lines() {
+    let bad = std::env::var("LINES").is_ok();
+    for (seed, loss) in [(77, 0.002), (78, 0.005), (79, 0.01), (80, 0.02), (81, 0.01), (82, 0.02)].into_iter().take(if bad { 6 } else { 1 }) {
+        round_on_lines(seed, loss);
+    }
+}
+
+fn round_on_lines(seed: u64, loss: f32) {
     use super::super::lines::*;
     let mut s = Sim::new(FRONT);
     s.w = World::new(3).with_check(checks::Check::On, maps::data).with_front_bots(12, MIXED).with_front_more().on_map("OldForge");
     s.w.wait_for_map(FRONT);
     let land = Solid::read(maps::data("OldForge").unwrap()).unwrap();
-    let mut r = Rng(77);
-    let mut g: Vec<Game> = (1..=12u64).map(|k| Game::join(&mut s, k, 15 + 12 * (k as u32 - 1), 0.002)).collect();
+    let mut r = Rng(seed);
+    let mut g: Vec<Game> = (1..=12u64).map(|k| Game::join(&mut s, k, 15 + 12 * (k as u32 - 1), loss)).collect();
     #[derive(Default, Clone)]
     struct Me {
         layout: Option<Layout>,
@@ -127,7 +136,7 @@ fn a_round_with_12_games_on_real_lines() {
             s.w.leave(FRONT, g[4].c.id, &g[4].c.out, now);
         }
         if i == 9_500 {
-            (g[4], me[4]) = (Game::join(&mut s, 5, 60, 0.002), Me::default());
+            (g[4], me[4]) = (Game::join(&mut s, 5, 60, loss), Me::default());
         }
         let now = s.now;
         for k in 0..12 {
@@ -195,7 +204,7 @@ fn a_round_with_12_games_on_real_lines() {
     let told: Vec<_> = me.iter().flat_map(|m| m.told.clone()).collect();
     let n = |f: &dyn Fn(&(u8, u32, u8)) -> bool| told.iter().filter(|t| f(t)).count();
     let faults: u32 = g.iter().map(|g| s.w.faults(FRONT, g.c.id).iter().sum::<u32>()).sum();
-    println!("T {} blasts: {} hit, {} held by nets, {} drones, {} didn't count; {lost} ended otherwise, {faults} faults, won {late:?}", told.len(), n(&|t| t.1 != 0), n(&|t| t.0 == B_HELD), n(&|t| t.2 > 0), n(&|t| t.0 == B_NOT_COUNTED || t.0 == B_NOT_THERE));
+    println!("T loss {loss}: {} blasts: {} hit, {} held by nets, {} drones, {} didn't count; {lost} ended otherwise, {faults} faults, won {late:?}", told.len(), n(&|t| t.1 != 0), n(&|t| t.0 == B_HELD), n(&|t| t.2 > 0), n(&|t| t.0 == B_NOT_COUNTED || t.0 == B_NOT_THERE));
     assert!(ended && told.len() > 60);
     assert!(n(&|t| t.0 == B_NOT_COUNTED || t.0 == B_NOT_THERE) * 20 < told.len());
     assert!(n(&|t| t.1 != 0 || t.0 == B_HELD) * 10 > told.len() * 8, "what is near is hit");

@@ -354,7 +354,7 @@ impl Scenery {
                 s.stamp(&models.barrels, Mat4::from_rotation_translation(q, t.at + Vec3::Y * 2.0), team);
                 if t.is(rules::T_LOCK) {
                     // its lamp: it is going to shoot
-                    let lit = if (time * 6.0).fract() < 0.6 { 1.0 } else { 0.25 };
+                    let lit = if crate::boom::prefs().soft || (time * 6.0).fract() < 0.6 { 1.0 } else { 0.25 };
                     let p = t.at + Vec3::Y * 2.9;
                     let n = (eye - p).normalize_or(Vec3::Z);
                     g.disc(p, n, 0.16, Color::new(1.0, 0.75, 0.6, lit), Color::new(1.0, 0.1, 0.05, lit));

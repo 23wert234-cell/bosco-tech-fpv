@@ -310,7 +310,7 @@ const PAGES: [(usize, &[Row]); 9] = [
         row(Set::Sticks, "", "STICKS", "shows how your sticks are moved."),
         row(Set::Minimap, "", "MINIMAP", "a small map with you, the gates and the others."),
         row(Set::Colourblind, "EASIER TO SEE", "COLOURBLIND", "gates in orange, white and black instead of green and red."),
-        row(Set::ReducedFlashes, "", "REDUCED FLASHES", "softer flashes of explosions and hits."),
+        row(Set::ReducedFlashes, "", "REDUCED FLASHES", "softer explosions and hits; in KAMIKAZE FRONT a weak link has no flicker."),
     ]),
     (FLIGHT, &[
         row(Set::Place, "START (FREESTYLE, TRAINING, CUSTOM MAPS)", "PLACE TO START", "pick on the map where your flights begin. Races start at the pad."),

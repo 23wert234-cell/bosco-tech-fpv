@@ -3531,15 +3531,17 @@ struct VtxParams {
     lens: f32,
     blur: f32,
     on: [f32; 4],
+    /// 1: nothing of it flashes, see `calmed`
+    calm: f32,
 }
 
 fn vtx_params(p: usize) -> VtxParams {
     match p {
-        0 => VtxParams { grain: 0.04, stat: 0.03, interf: 0.08, breakup: 0.00, chroma: 0.0009, wash: 0.05, flick: 0.015, sat: 1.02, lens: 0.10, blur: 0.08, on: [1.0, 1.0, 1.0, 1.0] },
-        1 => VtxParams { grain: 0.075, stat: 0.07, interf: 0.24, breakup: 0.04, chroma: 0.0018, wash: 0.09, flick: 0.035, sat: 0.94, lens: 0.15, blur: 0.15, on: [1.0, 1.0, 1.0, 1.0] },
-        2 => VtxParams { grain: 0.13, stat: 0.15, interf: 0.45, breakup: 0.12, chroma: 0.0026, wash: 0.14, flick: 0.065, sat: 0.88, lens: 0.19, blur: 0.22, on: [1.0, 1.0, 1.0, 1.0] },
-        3 => VtxParams { grain: 0.20, stat: 0.26, interf: 0.72, breakup: 0.28, chroma: 0.0036, wash: 0.20, flick: 0.11, sat: 0.80, lens: 0.24, blur: 0.30, on: [1.0, 1.0, 1.0, 1.0] },
-        _ => VtxParams { grain: 0.28, stat: 0.40, interf: 0.95, breakup: 0.52, chroma: 0.0052, wash: 0.28, flick: 0.16, sat: 0.68, lens: 0.28, blur: 0.44, on: [1.0, 1.0, 1.0, 1.0] },
+        0 => VtxParams { grain: 0.04, stat: 0.03, interf: 0.08, breakup: 0.00, chroma: 0.0009, wash: 0.05, flick: 0.015, sat: 1.02, lens: 0.10, blur: 0.08, on: [1.0, 1.0, 1.0, 1.0], calm: 0.0 },
+        1 => VtxParams { grain: 0.075, stat: 0.07, interf: 0.24, breakup: 0.04, chroma: 0.0018, wash: 0.09, flick: 0.035, sat: 0.94, lens: 0.15, blur: 0.15, on: [1.0, 1.0, 1.0, 1.0], calm: 0.0 },
+        2 => VtxParams { grain: 0.13, stat: 0.15, interf: 0.45, breakup: 0.12, chroma: 0.0026, wash: 0.14, flick: 0.065, sat: 0.88, lens: 0.19, blur: 0.22, on: [1.0, 1.0, 1.0, 1.0], calm: 0.0 },
+        3 => VtxParams { grain: 0.20, stat: 0.26, interf: 0.72, breakup: 0.28, chroma: 0.0036, wash: 0.20, flick: 0.11, sat: 0.80, lens: 0.24, blur: 0.30, on: [1.0, 1.0, 1.0, 1.0], calm: 0.0 },
+        _ => VtxParams { grain: 0.28, stat: 0.40, interf: 0.95, breakup: 0.52, chroma: 0.0052, wash: 0.28, flick: 0.16, sat: 0.68, lens: 0.28, blur: 0.44, on: [1.0, 1.0, 1.0, 1.0], calm: 0.0 },
     }
 }
 
@@ -3557,6 +3559,14 @@ fn vtx_params_scaled(preset: usize, intensity: f32) -> VtxParams {
     p.sat = 1.0 + (p.sat - 1.0) * k.min(1.1);
     p.lens *= k;
     p.blur *= k;
+    p
+}
+
+/// For REDUCED FLASHES: no bands, tears and jumps, no whiteouts, and the same
+/// brightness all the time; grain and pale colours still tell a weak signal.
+fn calmed(mut p: VtxParams) -> VtxParams {
+    p.on[1] = 0.0;
+    p.calm = 1.0;
     p
 }
 
@@ -3631,7 +3641,7 @@ void main() {
     col *= 1.0 - smoothstep(0.28, 0.68, r2) * 0.28 * min(lens_k * 2.2, 1.0);
     // Rare brief RF whiteout only at severe link degradation
     float dp = sin(u_time * 1.13) * sin(u_time * 0.371);
-    col = mix(col, vec3(0.88), step(0.988 - bad * 0.05, dp) * 0.22 * u_on.x);
+    col = mix(col, vec3(0.88), step(0.988 - bad * 0.05, dp) * 0.22 * (1.0 - u_p2.w) * u_on.x);
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }"#;
 
@@ -3732,7 +3742,7 @@ void main() {
     col = mix(col, mix(col, rb_col * (0.55 + 0.65 * luma_of(col)), 0.72), rb_w);
 
     // 7. Subtle AGC brightness fluctuation + analog WDR contrast / saturation wash
-    float agc = 1.0 + (h21(vec2(floor(u_time * 24.0), 7.0)) - 0.5) * (u_p2.z + bad * 0.08) * u_on.x;
+    float agc = 1.0 + (h21(vec2(floor(u_time * 24.0), 7.0)) - 0.5) * (u_p2.z + bad * 0.08) * (1.0 - u_p2.w) * u_on.x;
     col *= agc;
 
     float lum = luma_of(col);
@@ -3901,7 +3911,7 @@ impl VtxFx {
                 }
                 qgl::glUniform4f(prog.loc[12], p.on[0], p.on[1], p.on[2], p.on[3]);
                 qgl::glUniform4f(prog.loc[13], p.grain, p.stat, p.interf, p.breakup);
-                qgl::glUniform4f(prog.loc[14], p.chroma, p.wash, p.flick, 0.0);
+                qgl::glUniform4f(prog.loc[14], p.chroma, p.wash, p.flick, p.calm);
                 qgl::glUniform1f(prog.loc[15], flip);
                 qgl::glDrawArrays(qgl::GL_TRIANGLE_STRIP, 0, 4);
             }
@@ -18548,6 +18558,7 @@ async fn main() {
                 let sky_l = (cur_pal.sky[0] + cur_pal.sky[1] + cur_pal.sky[2]) / 3.0;
                 vtx_expo += ((1.25 - sky_l * 0.35) - vtx_expo) * 0.02;
                 let par = vtx_params_scaled(set_vtx_preset, VTX_INTENSITY_LEVELS[set_vtx_intensity] * clean);
+                let par = if front_on && boom::prefs().soft { calmed(par) } else { par };
                 let air = drone.vel.length();
                 // the outside replay is not the drone's own breaking-up feed
                 let impact = if replay.is_some() { 0.0 } else { (drone.crash_t / CRASH_RESPAWN_S).clamp(0.0, 1.0) };
