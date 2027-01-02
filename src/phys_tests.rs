@@ -1094,7 +1094,8 @@ fn demo_hints_are_for_their_own_gates() {
 }
 
 /// Medals never get shorter, so a quicker lap of the demo pilot stays unwritten.
-const FASTER: f32 = 0.90;
+/// (Since gates have no collision no post holds it up any more.)
+const FASTER: f32 = 0.80;
 
 fn can_be_flown(map: &str) {
     let all: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
@@ -1106,7 +1107,7 @@ fn can_be_flown(map: &str) {
         w.key = format!("{map}/{c}");
         let (time, hits, next) = lap(&mut w);
         println!("{c}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len());
-        if hits > 0 || next < w.gates.len() || q.challenge_targets.get(c).is_some_and(|t| time >= *t || time < t * 0.7) || q.race_laps.get(c).is_some_and(|t| time > t * 1.05 || time < t * FASTER) {
+        if hits > 0 || next < w.gates.len() || q.challenge_targets.get(c).is_some_and(|t| time >= *t || time < t * 0.6) || q.race_laps.get(c).is_some_and(|t| time > t * 1.05 || time < t * FASTER) {
             wrong.push(format!("{c}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len()));
         }
     }

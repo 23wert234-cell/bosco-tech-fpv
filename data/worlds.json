@@ -72,7 +72,7 @@
    "RoundTrip": [6.02, 0],
    "TowerSpin": [2.5, 0],
    "TunnelRun": [5.41, 0],
-   "YardSlalom": [6.91, 0]
+   "YardSlalom": [2.38, 0]
   }
  },
  {
@@ -142,7 +142,7 @@
   },
   "way_in": {
    "TarnCircuit": [2.58, 2.28],
-   "RidgeAndShore": [7.1, 2.38],
+   "RidgeAndShore": [2.52, 2.38],
    "CastleKeys": [6.97, 2.4],
    "MeadowSprint": [6.75, 2.32],
    "HighTrail": [5.24, 2.23],
@@ -235,27 +235,27 @@
    "ThreeTombs": 26.3
   },
   "way_in": {
-   "PharaohsMile": [6.99, 2.06],
+   "PharaohsMile": [2.3, 2.06],
    "BazaarDash": [6.35, 1.82],
    "ThreeTombs": [3.48, 1.38],
-   "CaravanTrail": [7.08, 1.3],
+   "CaravanTrail": [2.32, 1.3],
    "CliffShadow": [6.38, 1.38],
-   "LostValleyTour": [6.99, 1.32],
-   "AltarHop": [6.99, 0],
+   "LostValleyTour": [2.3, 1.32],
+   "AltarHop": [2.3, 0],
    "BalloonRound": [4.88, 0],
    "BrokenWing": [3.48, 0],
    "CapstoneClimb": [4.83, 0],
-   "HighAltar": [6.99, 0],
+   "HighAltar": [2.3, 0],
    "DateGrove": [6.29, 0],
    "DuneRunner": [3.65, 0],
    "FortressLoop": [3.75, 0],
-   "GateKeeper": [6.99, 0],
+   "GateKeeper": [2.3, 0],
    "LionAlley": [6.46, 0],
    "MarketRush": [6.02, 0],
    "OasisSkim": [6.17, 0],
-   "PillarWalk": [6.99, 0],
+   "PillarWalk": [2.3, 0],
    "RoofRunner": [6.13, 0],
-   "SanctumKey": [6.99, 0],
+   "SanctumKey": [2.3, 0],
    "TombRaid": [5.08, 0],
    "WellSpring": [6.12, 0]
   }
@@ -342,7 +342,7 @@
    "CrestLine": [6.21, 2.12],
    "HighWire": [6.62, 2.26],
    "TimberlineTour": [2.5, 2.02],
-   "FrostbiteRun": [6.67, 2.25],
+   "FrostbiteRun": [2.35, 2.25],
    "ArcadeThread": [6.21, 0],
    "SpillwaySplit": [6.21, 0],
    "IcefallClimb": [6.21, 0],
@@ -358,7 +358,7 @@
    "RinkRush": [2.5, 0],
    "ChaletSlalom": [2.53, 0],
    "ColdStart": [2.5, 0],
-   "MastCircle": [6.79, 0]
+   "MastCircle": [2.38, 0]
   }
  },
  {
@@ -470,7 +470,7 @@
    "CoastRoad": [2.62, 2.1],
    "SouthShore": [4.99, 2.13],
    "HeadlandTour": [6.17, 2.32],
-   "OldTownLanes": [7.05, 1.42],
+   "OldTownLanes": [2.53, 1.42],
    "RoofSkimmer": [6.97, 2.36],
    "TerraceClimb": [2.55, 1.25],
    "HilltopTour": [2.57, 1.38],
@@ -571,7 +571,7 @@
    "PondSkimmer": [5.08, 0],
    "GasMainWeave": [4.18, 0],
    "ApprenticeLap": [2.58, 0],
-   "NightWatch": [6.83, 0]
+   "NightWatch": [2.42, 0]
   }
  },
  {
@@ -605,7 +605,7 @@
   },
   "way_in": {
    "TrackLap": [2.62, 2.08],
-   "GrandstandRun": [6.97, 2.15],
+   "GrandstandRun": [2.5, 2.15],
    "GymCircuit": [2.65, 2.23],
    "FloodlightChase": [2.63, 2.25],
    "ValleyMile": [2.63, 2.19],
@@ -956,7 +956,7 @@
    "GalleryGallop": [11.24, 0],
    "ThroughThePagoda": [4.42, 0],
    "ThreeArches": [11.09, 0],
-   "ArcadeDash": [11.49, 0],
+   "ArcadeDash": [7.68, 0],
    "HallOfRedPosts": [4.62, 0],
    "PaddyPatrol": [5.12, 0],
    "PavilionPrivate": [9.09, 0],
@@ -1124,17 +1124,17 @@
   "way_in": {
    "HaymakerMile": [4.25, 2.38],
    "CreekAndTruss": [4.17, 2.42],
-   "SilverSilos": [11.46, 2.4],
+   "SilverSilos": [7.63, 2.4],
    "RodeoRoundup": [8.29, 2.33],
    "HayTunnel": [4.25, 0],
    "LoftAndFound": [4.17, 0],
    "ThroughTheAisle": [7.85, 0],
-   "GrainRun": [11.46, 0],
-   "EightSeconds": [12.21, 0],
+   "GrainRun": [7.63, 0],
+   "EightSeconds": [8.36, 0],
    "BridgeToll": [8.98, 0],
    "DownTheDraw": [4.17, 0],
    "WindPumpWaltz": [4.17, 0],
-   "CorralCrawl": [11.46, 0],
+   "CorralCrawl": [7.63, 0],
    "BinSlalom": [11.12, 0],
    "SupperBell": [4.21, 0],
    "PondAndBack": [7.47, 0]
@@ -1217,7 +1217,7 @@
   },
   "way_in": {
    "HarbourLap": [2.5, 2.5],
-   "Stormfjord": [5.58, 2.17],
+   "Stormfjord": [2.17, 2.17],
    "ChurchBells": [4.96, 2.17],
    "WallOfWater": [2.32, 2.32],
    "ThroughTheArch": [1.88, 0],
@@ -1229,7 +1229,7 @@
    "ShelfRoad": [3.85, 0],
    "BoathouseBay": [5.16, 0],
    "SkerrySlalom": [2.07, 0],
-   "PenPatrol": [5.63, 0],
+   "PenPatrol": [1.83, 0],
    "HeadlandFalls": [1.88, 0],
    "PaintedRow": [5.18, 0]
   }
@@ -1252,8 +1252,8 @@
    "Block_Run": 14.9
   },
   "way_in": {
-   "Block_Run": [7.1, 2.19],
-   "Block_Peaks": [7.1, 2.12]
+   "Block_Run": [2.3, 2.19],
+   "Block_Peaks": [2.3, 2.12]
   }
  },
  {

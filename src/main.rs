@@ -5915,7 +5915,7 @@ struct DemoHint {
 
 /// Where its usual way takes it into a slope or a post, or past the gate so that
 /// it has to turn back: course, gate it flies to.
-const DEMO_HINTS: [(&str, usize, DemoHint); 48] = [
+const DEMO_HINTS: [(&str, usize, DemoHint); 53] = [
     ("FrostDam/HighWire", 28, DemoHint { slope: 0.42, fast: 8.0 }),
     ("FrostDam/FrostbiteRun", 5, DemoHint { slope: -0.25, fast: 10.0 }),
     ("FrostDam/FrostbiteRun", 8, DemoHint { slope: 0.0, fast: 5.0 }),
@@ -5931,8 +5931,8 @@ const DEMO_HINTS: [(&str, usize, DemoHint); 48] = [
     ("AlpineTarn/OuterWard", 3, DemoHint { slope: -0.2, fast: 12.0 }),
     ("AlpineTarn/OuterWard", 15, DemoHint { slope: 0.0, fast: 9.0 }),
     ("AlpineTarn/TarnCircuit", 7, DemoHint { slope: 0.0, fast: 12.0 }),
-    ("CoveTown/HilltopTour", 7, DemoHint { slope: 0.1, fast: 12.0 }),
-    ("CoveTown/MastAlley", 10, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("CoveTown/HilltopTour", 7, DemoHint { slope: -0.1, fast: 12.0 }),
+    ("CoveTown/MastAlley", 10, DemoHint { slope: -0.1, fast: 12.0 }),
     ("CoveTown/OldTownLanes", 5, DemoHint { slope: 0.1, fast: 9.0 }),
     ("CoveTown/StationLoop", 13, DemoHint { slope: 0.0, fast: 9.0 }),
     ("Etretat/Etretat_Arches", 25, DemoHint { slope: 0.0, fast: 12.0 }),
@@ -5954,8 +5954,6 @@ const DEMO_HINTS: [(&str, usize, DemoHint); 48] = [
     ("QuarryWorks/RailAndRoad", 17, DemoHint { slope: 0.0, fast: 12.0 }),
     ("QuarryWorks/RoundTrip", 10, DemoHint { slope: 0.0, fast: 12.0 }),
     ("QuarryWorks/ValleyLoop", 3, DemoHint { slope: 0.0, fast: 12.0 }),
-    ("QuarryWorks/WorksTour", 18, DemoHint { slope: 0.0, fast: 12.0 }),
-    ("QuarryWorks/YardSlalom", 5, DemoHint { slope: 0.0, fast: 12.0 }),
     ("QuarryWorks/YardSlalom", 7, DemoHint { slope: 0.0, fast: 12.0 }),
     ("RedLode/CageDrop", 6, DemoHint { slope: 0.0, fast: 12.0 }),
     ("RedLode/HeadframeHustle", 3, DemoHint { slope: 0.1, fast: 12.0 }),
@@ -5964,6 +5962,13 @@ const DEMO_HINTS: [(&str, usize, DemoHint); 48] = [
     ("RudersdorfWorks/Rudersdorf_KilnHalls", 4, DemoHint { slope: 0.0, fast: 12.0 }),
     ("WadiTemple/PharaohsMile", 17, DemoHint { slope: 0.0, fast: 12.0 }),
     ("WadiTemple/ThreeTombs", 20, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("CoveTown/HilltopTour", 3, DemoHint { slope: -0.1, fast: 8.0 }),
+    ("CoveTown/HilltopTour", 8, DemoHint { slope: -0.1, fast: 12.0 }),
+    ("RidgeShell/TopStorey", 4, DemoHint { slope: -0.1, fast: 12.0 }),
+    ("RedLode/RedDustRun", 21, DemoHint { slope: 0.1, fast: 12.0 }),
+    ("Fjordland/ChurchBells", 11, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("FrostDam/MastCircle", 8, DemoHint { slope: -0.1, fast: 8.0 }),
+    ("KarstTown/UnderTheArches", 16, DemoHint { slope: 0.1, fast: 8.0 }),
 ];
 
 fn demo_hint(course: &str, gate: usize) -> DemoHint {
@@ -6012,14 +6017,16 @@ impl Gate {
     fn side_of(&self, p: Vec3) -> f32 {
         (p - self.c).dot(self.normal())
     }
-    /// Is that inside the frame? The middle of the aircraft counts.
+    /// Is that inside the frame? The middle of the aircraft counts, and as much
+    /// beside it as a bar and a propeller are wide.
     fn opening(&self, p: Vec3) -> bool {
         let (lat, h) = ((p - self.c).dot(self.side()).abs(), p.y - self.c.y);
         if self.shape == 6 {
-            return h > 0.0 && lat < self.half_width() * (1.0 - h / (self.height() + 1.0));
+            let top = self.height() + 1.0;
+            return h > -0.4 && h < top + 0.4 && lat < self.half_width() * (1.0 - h / top).clamp(0.0, 1.0) + 0.3;
         }
         // (nothing closes it at the bottom)
-        lat < self.half_width() && h > -0.4 && h < self.height()
+        lat < self.half_width() + 0.3 && h > -0.4 && h < self.height() + 0.4
     }
 
     /// So near beside the opening that it was meant.
@@ -20592,13 +20599,20 @@ mod collision_tests {
             let (hw, ht) = (g[0].half_width(), g[0].height());
             let mut d = Drone::new();
             (d.racing, d.on_pad) = (true, false);
-            for (x, y) in [(hw + 0.05, 1.0), (-hw - 0.05, 1.0), (0.0, ht + 1.05), (hw + 3.0, 1.0), (0.0, -1.5)] {
+            for (x, y) in [(hw + 0.35, 1.0), (-hw - 0.35, 1.0), (0.0, ht + 1.45), (hw + 3.0, 1.0), (0.0, -1.5)] {
                 assert!(cross(&mut d, &mut g, x, y), "shape {shape}: {x} {y}");
                 assert_eq!((d.next, d.gates, g[0].flash), (0, 0, 0.0), "shape {shape}: {x} {y}");
             }
             // far away nobody meant it
             assert!(!cross(&mut d, &mut g, hw + 20.0, 1.0) && !cross(&mut d, &mut g, 0.0, 40.0) && d.next == 0);
             assert!(!cross(&mut d, &mut g, 0.3, ht * 0.5) && d.next == 1 && g[0].flash > 0.0);
+            // a bar and a propeller wide beside it still counts, as it always did
+            if shape != 6 {
+                for (x, y) in [(hw + 0.25, 1.0), (-hw - 0.25, 1.0), (0.0, ht + 0.35)] {
+                    (d.next, d.finished) = (0, false);
+                    assert!(!cross(&mut d, &mut g, x, y) && d.next == 1, "shape {shape}: {x} {y}");
+                }
+            }
             // and not before GO
             d.racing = false;
             assert!(!cross(&mut d, &mut g, 0.0, ht * 0.5) && d.next == 1);

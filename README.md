@@ -318,7 +318,7 @@ have no countdown: they are live at once.
 
 Gates have no collision. You, planes and bots fly through bars, legs, flags and signs
 without a bump. But a gate counts only if the middle of the aircraft goes through its
-opening, the right way. Through the frame or close past it, the screen says GATE 5
+opening, the right way, or at most 30 cm beside it, as before. Further out the screen says GATE 5
 MISSED, and it has to be flown again. Buildings, poles and trees of the map are solid.
 
 Times from before this rule were measured from the first gate. They stay on the disk and are
