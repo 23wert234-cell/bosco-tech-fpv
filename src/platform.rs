@@ -489,6 +489,8 @@ fn take_over(to: Source, seen: &mut [Option<Seen>; 4]) {
         Source::Nobody => return,
     };
     *CAL.lock().unwrap() = cal;
+    let radio = matches!(to, Source::Pad(i) if pad_id(i).is_some_and(|p| super::pads::is_radio(&p.0)));
+    super::PAD_RADIO.store(radio, ::std::sync::atomic::Ordering::Relaxed);
     CALIBRATED.set(own);
     let (mut range, mut max) = ([0.0; 8], [0.25; 8]);
     range[..n].fill(32767.0);
