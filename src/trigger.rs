@@ -21,7 +21,7 @@ const AWAY: f32 = 5.0;
 /// Does a radio steer? No gamepad, keys or glass, and not one that is only
 /// plugged in.
 pub fn radio() -> bool {
-    use std::sync::atomic::Ordering::Relaxed;
+    use ::std::sync::atomic::Ordering::Relaxed;
     let there = PAD_RAW.lock().unwrap().is_some();
     there && PAD_LATCH.load(Relaxed) && !touch::glass() && (pad_kind() == 1 || PAD_RADIO.load(Relaxed))
 }
