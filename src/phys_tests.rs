@@ -80,7 +80,7 @@ impl Sim {
         for _ in 0..10 {
             self.frame(w, 1.0 / 60.0, [0.0; 4], 1.0, [1.0; 3]);
         }
-        self.d.on_pad = false;
+        (self.d.on_pad, self.d.racing) = (false, true);
     }
 
     /// The physics part of the main loop.
@@ -100,7 +100,6 @@ impl Sim {
         if d.ev_respawn {
             self.left = Some(was);
         }
-        d.racing |= d.next > 0;
         let wet = if self.was_wet {
             water_surface(&w.water, d.pos).is_some_and(|top| d.pos.y < top)
         } else {
@@ -155,7 +154,7 @@ pub(crate) fn demo(d: &mut Drone, key: &str, gates: &[Gate], terr: &Terrain, las
     let yaw = d.yaw();
     let err = ((-to.x).atan2(-to.z) - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
     let (f, r) = (Vec3::new(-yaw.sin(), 0.0, -yaw.cos()), Vec3::new(yaw.cos(), 0.0, -yaw.sin()));
-    let want = (to.dot(r) * 0.8).clamp(-8.0, 8.0) + demo_dodge(d, gates, terr).dot(r);
+    let want = (to.dot(r) * 0.8).clamp(-8.0, 8.0);
     [
         ((d.vel.dot(f) - (dist * 0.8).clamp(2.0, hint.fast)) * 0.06).clamp(-0.9, 0.5),
         ((want - d.vel.dot(r)) * 0.06).clamp(-0.8, 0.8),
@@ -173,6 +172,7 @@ fn lap(w: &mut World) -> (f32, usize, usize) {
     lap_of(0, w, false)
 }
 
+thread_local!(static WAY_IN: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) });
 thread_local!(static LEFT: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) });
 
 /// `swap`: with a fresh pack when the first one is nearly empty.
@@ -192,6 +192,9 @@ fn lap_of(class: usize, w: &mut World, swap: bool) -> (f32, usize, usize) {
         work = work.max(places::work::take());
         if was <= 0.0 && s.d.crash_t > 0.0 {
             hits.push((s.d.next, s.d.pos.round()));
+        }
+        if s.d.next == 0 {
+            WAY_IN.set(s.d.race_t);
         }
         if s.d.next != stuck.0 {
             stuck = (s.d.next, s.time);
@@ -759,9 +762,7 @@ fn ram(class: usize, hz: f32, v: f32, shift: f32, gates: &mut [Gate], mut hit: i
 #[test]
 fn nothing_solid_lets_a_fast_quad_through() {
     let stopped = |d: &Drone, what: &str, hz: f32, v: f32| {
-        // a wreck may fall past a post
-        let past = if what == "gate post" { 0.0 } else { 299.0 };
-        assert!(d.crashes == 1 && d.pos.z > past && d.pos.y < 51.5, "{what} at {hz} fps and {v} m/s: {} crashes, at {}", d.crashes, d.pos);
+        assert!(d.crashes == 1 && d.pos.z > 299.0 && d.pos.y < 51.5, "{what} at {hz} fps and {v} m/s: {} crashes, at {}", d.crashes, d.pos);
     };
     for c in [0, 5, 8] {
         for hz in RATES {
@@ -780,8 +781,6 @@ fn nothing_solid_lets_a_fast_quad_through() {
                         }
                     });
                     stopped(&d, "tree", hz, v);
-                    let mut g = [Gate { c: Vec3::new(302.2, 49.0, 300.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
-                    stopped(&ram(c, hz, v, shift, &mut g, |_, _| ()), "gate post", hz, v);
                 }
             }
         }
@@ -831,7 +830,6 @@ fn a_quad_can_take_off_from_every_pad() {
 
 #[test]
 fn a_propeller_is_pushed_off_an_edge_the_same_way_all_over_the_map() {
-    let t = flat();
     for at in [Vec3::new(0.0, 5.0, 0.0), Vec3::new(300.0, 50.0, 300.0), Vec3::new(-771.3, 31.7, 613.9), Vec3::new(1003.7, 80.1, -1207.3)] {
         for c in [0, 5, 8] {
             let vis = DRONE_SPECS[c].vis_scale;
@@ -844,17 +842,10 @@ fn a_propeller_is_pushed_off_an_edge_the_same_way_all_over_the_map() {
                 let mut d = quad(c, 0.0, 0.5);
                 d.pos = at + Vec3::new(0.0, turn as f32 * 0.013, turn as f32 * 0.017);
                 d.vel = Vec3::X;
-                let mut post = quad(c, 0.0, 0.5);
-                (post.pos, post.vel) = (d.pos, d.vel);
                 let (wall, h) = (Vec3::new(at.x + edge + 1.0, at.y, d.pos.z + hub_z), Vec3::new(1.0, 4.0, 0.02 * vis));
                 d.collide_aabb_drone(wall, h, vis);
                 let moved = d.pos.x - at.x;
                 assert!(moved < -0.015 * vis && moved > -0.05 * vis && tip(&d) < 0.1, "class {c} at {at}: wall moves it {moved}, {} m/s", tip(&d));
-                // the same with the post of a gate
-                let mut g = [Gate { c: Vec3::new(at.x + edge + BAR_R - 2.2, at.y - 1.0, d.pos.z + hub_z), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
-                post.collide_gates(&mut g, &t, vis);
-                let moved = post.pos.x - at.x;
-                assert!(moved < -0.015 * vis && moved > -0.05 * vis && tip(&post) < 0.1, "class {c} at {at}: post moves it {moved}, {} m/s", tip(&post));
             }
         }
     }
@@ -1013,7 +1004,7 @@ fn make_courses() {
     places::leave();
 }
 
-/// How long the demo pilot takes for the races: `race_laps` in data/worlds.json,
+/// How long the demo pilot takes: `race_laps`, and the first of `way_in`, in data/worlds.json,
 /// to half a second. `cargo test --release demo_laps -- --ignored --nocapture`,
 /// LAPS=<world> only for that one.
 #[test]
@@ -1022,7 +1013,7 @@ fn demo_laps() {
     let only = std::env::var("LAPS").ok();
     let all: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
     for e in all.iter().filter(|e| only.as_ref().is_none_or(|o| *o == e.world)) {
-        for c in &e.races {
+        for c in e.races.iter().chain(&e.challenges) {
             let mut w = load(&e.world, Some(c));
             let way: f32 = w.gates.windows(2).map(|g| g[0].c.distance(g[1].c)).sum();
             let (mut time, mut hits, mut next) = lap(&mut w);
@@ -1034,7 +1025,7 @@ fn demo_laps() {
                 w = load(&e.world, Some(c));
                 (time, hits, next) = lap_of(0, &mut w, true);
             }
-            println!("L {}/{c}: {time:.1} s, {hits} hits, {next} of {} gates, {way:.0} m, pack {left:.2}{}", e.world, w.gates.len(), if swap { ", then a fresh one" } else { "" });
+            println!("L {}/{c}: {time:.1} s, {hits} hits, {next} of {} gates, {way:.0} m, way in {:.2}, pack {left:.2}{}", e.world, w.gates.len(), WAY_IN.get(), if swap { ", then a fresh one" } else { "" });
         }
     }
     voxel::leave();

@@ -52,6 +52,27 @@
    "RailAndRoad": 124,
    "ValleyLoop": 148.5,
    "WorksTour": 94
+  },
+  "way_in": {
+   "WorksTour": [2.52, 2.23],
+   "PlantSprint": [2.52, 2.23],
+   "HillClimb": [2.42, 2.38],
+   "RailAndRoad": [2.52, 2.21],
+   "ValleyLoop": [2.46, 2.07],
+   "BeltLimbo": [2.52, 0],
+   "ConveyorClimb": [6.12, 0],
+   "FirstShift": [2.5, 0],
+   "GoodsYard": [2.52, 0],
+   "HallHopper": [2.52, 0],
+   "HeapHop": [2.52, 0],
+   "LorryRoad": [5.41, 0],
+   "ParkingLot": [6.16, 0],
+   "RailSlalom": [2.52, 0],
+   "RockFaceRun": [6.3, 0],
+   "RoundTrip": [6.02, 0],
+   "TowerSpin": [2.5, 0],
+   "TunnelRun": [5.41, 0],
+   "YardSlalom": [6.91, 0]
   }
  },
  {
@@ -118,6 +139,28 @@
    "MeadowSprint": 23.1,
    "RidgeAndShore": 23.7,
    "TarnCircuit": 30.5
+  },
+  "way_in": {
+   "TarnCircuit": [2.58, 2.28],
+   "RidgeAndShore": [7.1, 2.38],
+   "CastleKeys": [6.97, 2.4],
+   "MeadowSprint": [6.75, 2.32],
+   "HighTrail": [5.24, 2.23],
+   "FarShore": [5.55, 2.36],
+   "ArchHopper": [6.92, 0],
+   "BarnStorm": [3.28, 0],
+   "BoatLanding": [6.3, 0],
+   "OuterWard": [2.62, 0],
+   "ChapelRound": [6.43, 0],
+   "CliffHanger": [2.63, 0],
+   "FirstLight": [2.53, 0],
+   "ForestLane": [5.24, 0],
+   "HamletSlalom": [3.57, 0],
+   "KeepSpiral": [6.92, 0],
+   "LakeSkimmer": [6.75, 0],
+   "HighPasture": [5.24, 0],
+   "ShoreTower": [2.58, 0],
+   "YardLoop": [6.92, 0]
   }
  },
  {
@@ -190,6 +233,31 @@
    "LostValleyTour": 28.5,
    "PharaohsMile": 24.3,
    "ThreeTombs": 26.3
+  },
+  "way_in": {
+   "PharaohsMile": [6.99, 2.06],
+   "BazaarDash": [6.35, 1.82],
+   "ThreeTombs": [3.48, 1.38],
+   "CaravanTrail": [7.08, 1.3],
+   "CliffShadow": [6.38, 1.38],
+   "LostValleyTour": [6.99, 1.32],
+   "AltarHop": [6.99, 0],
+   "BalloonRound": [4.88, 0],
+   "BrokenWing": [3.48, 0],
+   "CapstoneClimb": [4.83, 0],
+   "HighAltar": [6.99, 0],
+   "DateGrove": [6.29, 0],
+   "DuneRunner": [3.65, 0],
+   "FortressLoop": [3.75, 0],
+   "GateKeeper": [6.99, 0],
+   "LionAlley": [6.46, 0],
+   "MarketRush": [6.02, 0],
+   "OasisSkim": [6.17, 0],
+   "PillarWalk": [6.99, 0],
+   "RoofRunner": [6.13, 0],
+   "SanctumKey": [6.99, 0],
+   "TombRaid": [5.08, 0],
+   "WellSpring": [6.12, 0]
   }
  },
  {
@@ -267,6 +335,30 @@
    "HighWire": 27.0,
    "TimberlineTour": 28.7,
    "WhiteoutMile": 26.9
+  },
+  "way_in": {
+   "WhiteoutMile": [2.5, 2.21],
+   "AvalancheAlley": [2.46, 2.21],
+   "CrestLine": [6.21, 2.12],
+   "HighWire": [6.62, 2.26],
+   "TimberlineTour": [2.5, 2.02],
+   "FrostbiteRun": [6.67, 2.25],
+   "ArcadeThread": [6.21, 0],
+   "SpillwaySplit": [6.21, 0],
+   "IcefallClimb": [6.21, 0],
+   "TableTop": [2.46, 0],
+   "PipeDream": [2.46, 0],
+   "KickerLine": [2.46, 0],
+   "SteeplePass": [2.53, 0],
+   "HayloftHop": [2.5, 0],
+   "CraneSwing": [5.13, 0],
+   "DepotDoors": [6.1, 0],
+   "RopewayRide": [6.62, 0],
+   "GorgeSpan": [2.52, 0],
+   "RinkRush": [2.5, 0],
+   "ChaletSlalom": [2.53, 0],
+   "ColdStart": [2.5, 0],
+   "MastCircle": [6.79, 0]
   }
  },
  {
@@ -363,6 +455,36 @@
    "ViaductWeave": 23.4,
    "WallToWall": 21.3,
    "WestValley": 30.7
+  },
+  "way_in": {
+   "BeachDash": [6.66, 2.03],
+   "PontoonLoop": [2.62, 2.17],
+   "MastAlley": [6.85, 2.01],
+   "MoleRun": [2.62, 2.09],
+   "LighthouseTurn": [6.52, 2.09],
+   "ArcadeRun": [6.52, 1.97],
+   "WallToWall": [5.13, 2.11],
+   "FreightYard": [2.57, 1.29],
+   "FootbridgeDive": [2.57, 1.42],
+   "ViaductWeave": [2.67, 2.42],
+   "CoastRoad": [2.62, 2.1],
+   "SouthShore": [4.99, 2.13],
+   "HeadlandTour": [6.17, 2.32],
+   "OldTownLanes": [7.05, 1.42],
+   "RoofSkimmer": [6.97, 2.36],
+   "TerraceClimb": [2.55, 1.25],
+   "HilltopTour": [2.57, 1.38],
+   "QuaysideSprint": [6.88, 1.23],
+   "BayCrossing": [6.21, 2.07],
+   "GullyDrop": [2.57, 2.1],
+   "StationLoop": [2.57, 1.42],
+   "PalmSlalom": [6.42, 2.04],
+   "WestValley": [6.17, 2.17],
+   "SlateSteps": [6.27, 2.36],
+   "TwinBridges": [2.57, 1.33],
+   "CliffLine": [6.93, 1.23],
+   "LastFerry": [6.22, 2.1],
+   "GrandTour": [6.21, 1.38]
   }
  },
  {
@@ -430,6 +552,26 @@
    "RollingThunder": 18.2,
    "SlagAndSparks": 24.1,
    "TerraceTwist": 22.8
+  },
+  "way_in": {
+   "RollingThunder": [2.58, 2.23],
+   "CinderMile": [2.55, 2.25],
+   "SlagAndSparks": [2.46, 2.19],
+   "HoistAndHammer": [2.48, 2.23],
+   "TerraceTwist": [2.5, 2.42],
+   "BlastRound": [2.58, 2.21],
+   "NaveRun": [2.58, 0],
+   "VaultDash": [2.48, 0],
+   "StraightThrough": [6.24, 0],
+   "UnderTheBins": [6.68, 0],
+   "SawtoothSprint": [5.91, 0],
+   "ChimneyScrew": [2.58, 0],
+   "CrownOfTheFurnace": [2.58, 0],
+   "SlagPeak": [2.46, 0],
+   "PondSkimmer": [5.08, 0],
+   "GasMainWeave": [4.18, 0],
+   "ApprenticeLap": [2.58, 0],
+   "NightWatch": [6.83, 0]
   }
  },
  {
@@ -460,6 +602,14 @@
    "RoadAndRail": 20.6,
    "TrackLap": 12.6,
    "ValleyMile": 27.6
+  },
+  "way_in": {
+   "TrackLap": [2.62, 2.08],
+   "GrandstandRun": [6.97, 2.15],
+   "GymCircuit": [2.65, 2.23],
+   "FloodlightChase": [2.63, 2.25],
+   "ValleyMile": [2.63, 2.19],
+   "RoadAndRail": [5.27, 2.17]
   }
  },
  {
@@ -514,6 +664,24 @@
    "OutToTheLight": 18.0,
    "PlateShopTour": 23.4,
    "SplitHull": 23.9
+  },
+  "way_in": {
+   "SplitHull": [3.85, 2.13],
+   "OutToTheLight": [8.58, 2.13],
+   "PlateShopTour": [3.83, 2.15],
+   "GraveyardShift": [3.83, 2.48],
+   "KeelHaul": [6.99, 0],
+   "HatchHopper": [6.92, 0],
+   "ThroughTheRing": [3.82, 0],
+   "ShedLight": [3.83, 0],
+   "BrickAndIron": [3.8, 0],
+   "UnderTheCrane": [6.8, 0],
+   "BeaconBound": [7.02, 0],
+   "LeewardLine": [7.08, 0],
+   "RiveterRow": [3.82, 0],
+   "TugboatTwist": [7.02, 0],
+   "BowAndStern": [3.8, 0],
+   "CaissonHop": [7.02, 0]
   }
  },
  {
@@ -575,6 +743,24 @@
    "DustDevil": 19.7,
    "HighFeed": 16.5,
    "LimestoneLoop": 21.0
+  },
+  "way_in": {
+   "ClinkerExpress": [2.58, 2.08],
+   "LimestoneLoop": [2.62, 2.62],
+   "HighFeed": [2.53, 2.12],
+   "DustDevil": [2.55, 2.21],
+   "WorkshopDash": [2.58, 0],
+   "UnderTheSilos": [2.55, 0],
+   "KilnShadow": [2.53, 0],
+   "StoneStore": [2.53, 0],
+   "BenchBowl": [2.53, 0],
+   "StackSpiral": [2.57, 0],
+   "CycloneFloor": [2.53, 0],
+   "GapAtTheTower": [2.58, 0],
+   "CoolerThread": [2.52, 0],
+   "DayShift": [2.57, 0],
+   "BeltLine": [2.53, 0],
+   "NightWatchman": [2.58, 0]
   }
  },
  {
@@ -599,6 +785,12 @@
    "PalosVerdes_Fairways": 70.1,
    "PalosVerdes_Hillside": 69.7,
    "PalosVerdes_OceanSweep": 66.7
+  },
+  "way_in": {
+   "PalosVerdes_Fairways": [3.77, 2.17],
+   "PalosVerdes_CliffDive": [3.67, 1.92],
+   "PalosVerdes_Hillside": [3.4, 1.85],
+   "PalosVerdes_OceanSweep": [3.69, 2.21]
   }
  },
  {
@@ -660,6 +852,24 @@
    "HalfBuiltHustle": 15.5,
    "RoughcastRally": 21.9,
    "TopStorey": 27.9
+  },
+  "way_in": {
+   "RoughcastRally": [2.55, 2.19],
+   "HalfBuiltHustle": [6.52, 2.27],
+   "BridgeToNowhere": [6.38, 2.17],
+   "TopStorey": [2.46, 2.33],
+   "CorridorWest": [2.55, 0],
+   "LobbyCheckIn": [6.6, 0],
+   "DeepEnd": [6.6, 0],
+   "SkyLobby": [2.46, 0],
+   "LevelTwoPlease": [6.3, 0],
+   "ParkingFine": [6.3, 0],
+   "CraneOperator": [6.68, 0],
+   "WaterTowerWaltz": [2.46, 0],
+   "UnderTheDeck": [6.38, 0],
+   "GroundFloorTour": [6.6, 0],
+   "ServiceEntrance": [2.46, 0],
+   "InspectionRound": [2.53, 0]
   }
  },
  {
@@ -678,6 +888,10 @@
   "race_fast": {
    "Rudersdorf_KilnHalls": 23.5,
    "Rudersdorf_QuarryDive": 52.4
+  },
+  "way_in": {
+   "Rudersdorf_KilnHalls": [4.67, 2.38],
+   "Rudersdorf_QuarryDive": [5.05, 2.4]
   }
  },
  {
@@ -732,6 +946,24 @@
    "LanternLane": 18.3,
    "PagodaSpiral": 21.6,
    "UnderTheArches": 19.0
+  },
+  "way_in": {
+   "LanternLane": [4.42, 2.32],
+   "LakeAndMoons": [11.09, 2.82],
+   "UnderTheArches": [11.09, 2.82],
+   "PagodaSpiral": [4.42, 2.4],
+   "ThreeMoons": [4.42, 0],
+   "GalleryGallop": [11.24, 0],
+   "ThroughThePagoda": [4.42, 0],
+   "ThreeArches": [11.09, 0],
+   "ArcadeDash": [11.49, 0],
+   "HallOfRedPosts": [4.62, 0],
+   "PaddyPatrol": [5.12, 0],
+   "PavilionPrivate": [9.09, 0],
+   "OverAndUnder": [11.09, 0],
+   "BackLaneBlues": [4.42, 0],
+   "GardenVisit": [4.42, 0],
+   "CloseOfMarket": [5.96, 0]
   }
  },
  {
@@ -786,6 +1018,24 @@
    "HeadframeHustle": 16.8,
    "RedDustRun": 23.6,
    "TrestleTangle": 18.3
+  },
+  "way_in": {
+   "RedDustRun": [2.52, 2.32],
+   "HeadframeHustle": [2.5, 2.13],
+   "TrestleTangle": [2.46, 2.32],
+   "CageDrop": [6.22, 2.23],
+   "OreRoad": [2.52, 0],
+   "BinRunner": [4.92, 0],
+   "WindersWindow": [2.5, 0],
+   "ChangeOfShift": [6.63, 0],
+   "CrusherCrawl": [6.6, 0],
+   "RakesAndRust": [5.71, 0],
+   "UpTheTower": [6.22, 0],
+   "LakesideLoop": [2.46, 0],
+   "ThreadTheTimber": [2.46, 0],
+   "ShovelShuffle": [6.33, 0],
+   "UnderTheWheels": [5.97, 0],
+   "NightShift": [2.53, 0]
   }
  },
  {
@@ -810,6 +1060,12 @@
    "Paris_Rooftops": 49.7,
    "Paris_SeineBridges": 63.0,
    "Paris_TowerDive": 49.3
+  },
+  "way_in": {
+   "Paris_TowerDive": [7.8, 2.94],
+   "Paris_SeineBridges": [7.8, 3.04],
+   "Paris_ChampDeMars": [7.8, 3.04],
+   "Paris_Rooftops": [6.97, 3.06]
   }
  },
  {
@@ -864,6 +1120,24 @@
    "HaymakerMile": 19.7,
    "RodeoRoundup": 18.5,
    "SilverSilos": 24.9
+  },
+  "way_in": {
+   "HaymakerMile": [4.25, 2.38],
+   "CreekAndTruss": [4.17, 2.42],
+   "SilverSilos": [11.46, 2.4],
+   "RodeoRoundup": [8.29, 2.33],
+   "HayTunnel": [4.25, 0],
+   "LoftAndFound": [4.17, 0],
+   "ThroughTheAisle": [7.85, 0],
+   "GrainRun": [11.46, 0],
+   "EightSeconds": [12.21, 0],
+   "BridgeToll": [8.98, 0],
+   "DownTheDraw": [4.17, 0],
+   "WindPumpWaltz": [4.17, 0],
+   "CorralCrawl": [11.46, 0],
+   "BinSlalom": [11.12, 0],
+   "SupperBell": [4.21, 0],
+   "PondAndBack": [7.47, 0]
   }
  },
  {
@@ -882,6 +1156,10 @@
   "race_fast": {
    "OderTwins_BunkerHouse": 20.7,
    "OderTwins_RiverRun": 44.8
+  },
+  "way_in": {
+   "OderTwins_BunkerHouse": [3.4, 2.21],
+   "OderTwins_RiverRun": [8.29, 2.4]
   }
  },
  {
@@ -936,6 +1214,24 @@
    "HarbourLap": 14.1,
    "Stormfjord": 20.6,
    "WallOfWater": 23.1
+  },
+  "way_in": {
+   "HarbourLap": [2.5, 2.5],
+   "Stormfjord": [5.58, 2.17],
+   "ChurchBells": [4.96, 2.17],
+   "WallOfWater": [2.32, 2.32],
+   "ThroughTheArch": [1.88, 0],
+   "HallOfNets": [5.04, 0],
+   "KeepersRound": [2.08, 0],
+   "UnderTheRopes": [1.88, 0],
+   "StockfishRow": [5.41, 0],
+   "DownTheBrook": [4.55, 0],
+   "ShelfRoad": [3.85, 0],
+   "BoathouseBay": [5.16, 0],
+   "SkerrySlalom": [2.07, 0],
+   "PenPatrol": [5.63, 0],
+   "HeadlandFalls": [1.88, 0],
+   "PaintedRow": [5.18, 0]
   }
  },
  {
@@ -954,6 +1250,10 @@
   "race_fast": {
    "Block_Peaks": 12.4,
    "Block_Run": 14.9
+  },
+  "way_in": {
+   "Block_Run": [7.1, 2.19],
+   "Block_Peaks": [7.1, 2.12]
   }
  },
  {
@@ -969,6 +1269,9 @@
   },
   "race_fast": {
    "Landwasser_Viaduct": 29.1
+  },
+  "way_in": {
+   "Landwasser_Viaduct": [6.63, 2.58]
   }
  },
  {
@@ -984,6 +1287,9 @@
   },
   "race_fast": {
    "Etretat_Arches": 37.3
+  },
+  "way_in": {
+   "Etretat_Arches": [7.04, 3.15]
   }
  },
  {
@@ -999,6 +1305,9 @@
   },
   "race_fast": {
    "Petra_Siq": 40.7
+  },
+  "way_in": {
+   "Petra_Siq": [5.62, 2.59]
   }
  },
  {
@@ -1014,6 +1323,9 @@
   },
   "race_fast": {
    "CollegeCampus_Loop": 34.6
+  },
+  "way_in": {
+   "CollegeCampus_Loop": [6.38, 2.71]
   }
  },
  {
@@ -1038,6 +1350,12 @@
    "SantaMonica_CampusRun": 23.4,
    "SantaMonica_DecksAndPools": 27.1,
    "SantaMonica_PalmStreets": 60.7
+  },
+  "way_in": {
+   "SantaMonica_CampusRun": [3.94, 2.08],
+   "SantaMonica_DecksAndPools": [4.16, 2.11],
+   "SantaMonica_PalmStreets": [3.94, 2.1],
+   "SantaMonica_BigLoop": [4.75, 2.19]
   }
  }
 ]

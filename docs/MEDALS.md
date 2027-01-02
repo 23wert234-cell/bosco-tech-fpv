@@ -1,6 +1,6 @@
 # Medal times
 
-Every race has six times, in seconds from the first gate to the last one.
+Every race has six times, in seconds from GO to the last gate.
 
 | Medal | Time |
 |---|---|
@@ -9,8 +9,21 @@ Every race has six times, in seconds from the first gate to the last one.
 | SILVER | the lap of the demo pilot, who flies carefully |
 | BRONZE | 15 % more than that; everybody who finishes gets it |
 
-All are rounded to half a second. `race_laps` in data/worlds.json has the laps
+All are rounded up to half a second. `race_laps` in data/worlds.json has the laps
 of the demo pilot, `race_fast` the fastest ones.
+
+## The way to the first gate
+
+The clock used to start at the first gate. Since it starts at GO, the way there comes on
+top: `way_in` in data/worlds.json has the seconds from GO to the first gate, for the demo
+pilot and for the fastest lap. The first is added to the demo pilot's lap, the second to the
+fastest lap, before the medals are worked out as in the table. So LEGEND has 1.6 x the
+quickest way there on top, SILVER all of the demo pilot's, and those between lie between.
+A challenge's target has grown so much that GOLD has all of the demo pilot's way as well.
+
+A flight that earned a medal before earns it now, if it takes no longer to the first gate
+than that; `nobody_loses_a_medal_to_the_clock_from_go` checks every course. (`race_laps`
+had the demo pilot's way in it already, which was generous, and stays as it is.)
 
 ## The fastest lap
 
