@@ -326,6 +326,8 @@ shown with FROM GATE 1 as long as the new list has room. They don't count as a b
 beat. Until you have set one, your old ghost flies from the first gate on, which it passes
 together with you. Medal times have grown by the way to the first gate ([how](docs/MEDALS.md)).
 
+![The gates before and now](docs/pr/gates.jpg)
+
 ### After a crash
 
 A quad stays where it falls, as in reality, and the clock runs on:

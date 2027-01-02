@@ -22014,7 +22014,9 @@ mod challenge99_tests {
         assert_eq!(pretty_world(places::CAMPUS), "BOSCO TECH");
         assert_eq!(course_list(&now[row]), ["FREESTYLE", "CollegeCampus_Loop"]);
         assert_eq!(course_shown("CollegeCampus_Loop"), "BoscoTech_Loop");
-        assert_eq!(wing::record_key("CollegeCampus/CollegeCampus_Loop", 0), "CollegeCampus/CollegeCampus_Loop");
+        let key = wing::record_key("CollegeCampus/CollegeCampus_Loop", 0);
+        assert_eq!(key, "CollegeCampus/CollegeCampus_Loop (GO)");
+        assert_eq!(wing::old_key(&key), "CollegeCampus/CollegeCampus_Loop", "the times from before the clock ran from GO");
         assert_eq!(race_pick(&now, None), (row, 1));
         // nothing on the screen says college, and the name is no wider than others
         let longest = now.iter().filter(|w| w.world != places::CAMPUS).map(|w| pretty_world(&w.world).len()).max().unwrap();
