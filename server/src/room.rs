@@ -12,6 +12,8 @@ mod dogfight;
 pub mod envelope;
 #[path = "room/flee.rs"]
 pub mod flee;
+#[path = "room/front/mod.rs"]
+pub mod front;
 #[path = "room/kami.rs"]
 mod kami;
 #[cfg(test)]
@@ -204,6 +206,7 @@ struct Player {
     old: Option<legacy::Old>,
     fight: dogfight::Fight,
     mine: mini::Mine,
+    front: front::Soldier,
     /// a bot, and its level
     bot: Option<u8>,
     caps: u8,
@@ -237,6 +240,7 @@ impl Player {
             old: None,
             fight: dogfight::Fight::new(now, 0),
             mine: mini::Mine::new(now),
+            front: Default::default(),
             bot: None,
             caps: 0,
             motion: envelope::Motion::default(),
@@ -284,6 +288,7 @@ pub struct Room {
     alone: Option<u32>,
     bots: bots::Bots,
     pub mini: mini::Mini,
+    pub front: front::Front,
     checks: checks::Checks,
     herd: flee::Herd,
 }
@@ -311,6 +316,7 @@ impl Room {
             alone: None,
             bots: bots::Bots::new(seed),
             mini: mini::Mini::new(seed),
+            front: Default::default(),
             checks: checks::Checks::default(),
             herd: flee::Herd::default(),
         }
@@ -410,7 +416,10 @@ impl Room {
         self.all(&self.map_msg());
         self.dirty = true;
         self.shots.clear();
-        if matches!(self.mode, 0 | 2 | 3) {
+        if self.mode == FRONT {
+            self.front_reset(now);
+        }
+        if matches!(self.mode, 0 | 2 | 3 | FRONT) {
             self.set_phase(P_WAIT, now);
         }
     }
@@ -466,6 +475,8 @@ impl Room {
             self.mini_tick(now);
             // it has standings of its own
             return;
+        } else if self.mode == FRONT {
+            return self.front_tick(now);
         }
         if self.dirty && since(now, self.standings_at) >= 200 {
             self.dirty = false;
@@ -572,6 +583,8 @@ impl Room {
             self.fight_state(id, s, now);
         } else if self.mode == MINI {
             self.mini_state(id, s, now);
+        } else if self.mode == FRONT {
+            self.front_state(id, &s, now);
         }
         let Some(p) = self.players.get(&id) else { return };
         if first {
@@ -614,7 +627,7 @@ pub struct World {
 
 impl World {
     pub fn new(seed: u64) -> World {
-        World { rooms: [0, 1, 2, 3, MINI].map(|m| Room::new(m, seed)), next_id: 0 }.on_game(0)
+        World { rooms: [0, 1, 2, 3, MINI, FRONT].map(|m| Room::new(m, seed)), next_id: 0 }.on_game(0)
     }
 
     pub fn players(&self) -> usize {
@@ -660,6 +673,9 @@ impl World {
             if r.mode == MINI {
                 r.mini_open(now);
             }
+            if r.mode == FRONT {
+                r.front_reset(now);
+            }
         }
         let score = seat.filter(|s| s.round == r.round && s.epoch == r.epoch).map(|s| s.score);
         let name = r.unique_name(id, name);
@@ -672,7 +688,7 @@ impl World {
             out.send(&Room::player_msg(id, p));
         }
         r.all(&r.map_msg());
-        if matches!(r.mode, 0 | 2 | 3) {
+        if matches!(r.mode, 0 | 2 | 3 | FRONT) {
             out.send(&r.race_msg());
         }
         if r.mode == 2 {
@@ -691,6 +707,8 @@ impl World {
         }
         if r.mode == MINI {
             r.mini_join(id, now);
+        } else if r.mode == FRONT {
+            r.front_join(id, now);
         } else if mode != 1 {
             out.send(&S2C::Standings { round: r.round, list: r.standings() });
         }
@@ -751,6 +769,7 @@ impl World {
             C2S::Fire(s) => r.on_fire(id, s, now),
             C2S::Touch(t) if r.mode == MINI => r.on_touch(id, t, now),
             C2S::Cut { t, victim, seen, at } if r.mode == MINI => r.on_cut(id, t, victim, seen, at, now),
+            C2S::Launch(kind) => r.on_launch(id, kind, now),
             C2S::Touch(_) | C2S::Cut { .. } => {}
             C2S::Chat(t) => {
                 let text = clean_text(&t, MAX_CHAT);
@@ -776,13 +795,16 @@ impl Room {
         match self.mode {
             _ if self.people() == 0 => {}
             MINI => self.count_votes(now),
-            0..=3 if self.vote.recount(self.people()) => self.change_map(now),
+            0..=3 | FRONT if self.vote.recount(self.people()) => self.change_map(now),
             _ => {}
         }
     }
 
     fn remove(&mut self, id: u16, now: u32) {
         self.fight_left(id, now);
+        if self.mode == FRONT {
+            self.front_left(id);
+        }
         let Some(mut p) = self.players.remove(&id) else { return };
         Self::log_one(self.mode, id, &mut p);
         self.vote.votes.remove(&id);

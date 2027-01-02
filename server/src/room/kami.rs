@@ -62,6 +62,25 @@ impl Room {
         p.fight.keep(*s);
     }
 
+    /// How old the picture of `v` is on the screen of `k`.
+    fn behind(k: &Player, v: &Player) -> u32 {
+        (k.ping as u32 + v.ping as u32 / 2 + SHOWN_MS).min(LATEST_MS)
+    }
+
+    fn was_near(v: &Player, pos: [f32; 3], r: f32, ago: u32, now: u32) -> bool {
+        v.fight.at(now.wrapping_sub(ago)).is_some_and(|at| solid::dist(at, pos) < r)
+    }
+
+    fn was_seen_near(v: &Player, pos: [f32; 3], r: f32, behind: u32, now: u32) -> bool {
+        (0..=6).any(|i| Self::was_near(v, pos, r, (behind + ABOUT_MS).saturating_sub(i * ABOUT_MS / 3), now))
+    }
+
+    /// FRONT: was `id` within `r` for `by`, or is it?
+    pub(super) fn is_near_then(&self, id: u16, by: u16, pos: [f32; 3], r: f32, now: u32) -> bool {
+        let (Some(v), Some(k)) = (self.players.get(&id), self.players.get(&by)) else { return false };
+        Self::was_near(v, pos, r, 0, now) || Self::was_seen_near(v, pos, r, Self::behind(k, v), now)
+    }
+
     /// Where the pilot was who is hit by the blast of `by` at `pos`; also one
     /// whose own blast came a moment before this one.
     fn is_caught(&self, id: u16, by: u16, pos: [f32; 3], now: u32) -> bool {
@@ -71,9 +90,9 @@ impl Room {
         if v.old.is_some() || s.flags & F_SAFE != 0 || v.start.is_fresh(now) {
             return false;
         }
-        let behind = (k.ping as u32 + v.ping as u32 / 2 + SHOWN_MS).min(LATEST_MS);
-        let near = |ago: u32| v.fight.at(now.wrapping_sub(ago)).is_some_and(|at| solid::dist(at, pos) < HIT_R);
-        let seen = || (0..=6).any(|i| near((behind + ABOUT_MS).saturating_sub(i * ABOUT_MS / 3)));
+        let behind = Self::behind(k, v);
+        let near = |ago: u32| Self::was_near(v, pos, HIT_R, ago, now);
+        let seen = || Self::was_seen_near(v, pos, HIT_R, behind, now);
         match v.down {
             // it took itself along, into this one: both did it
             Some(d) => v.down_by.is_none() && since(now, d) <= (behind + ABOUT_MS) as i32 && seen(),
@@ -82,6 +101,9 @@ impl Room {
     }
 
     pub(super) fn on_blast(&mut self, id: u16, pos: [f32; 3], mask: u32, look: Look, now: u32) {
+        if self.mode == FRONT {
+            return self.front_blast(id, pos, look, now);
+        }
         let Some(p) = self.players.get_mut(&id).filter(|_| self.mode == 2) else { return };
         let near = p.state.is_some_and(|s| solid::dist(s.pos, pos) < 80.0);
         if !near || !p.b_blast.take(now, 1.0, 2.0) {

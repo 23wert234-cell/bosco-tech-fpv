@@ -107,6 +107,11 @@ impl Fight {
         }
     }
 
+    /// The last poses, newest first.
+    pub(super) fn back(&self) -> impl Iterator<Item = &State> {
+        self.trail.iter().rev()
+    }
+
     /// Where it was at `t`; a little beyond the last pose straight on.
     pub(super) fn at(&self, t: u32) -> Option<[f32; 3]> {
         let i = self.trail.iter().rposition(|s| since(t, s.t) >= 0);

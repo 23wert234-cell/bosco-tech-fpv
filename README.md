@@ -523,6 +523,7 @@ docker compose up -d --build     # or one per mode, ports 7777 to 7780
 | `MP_TRUST_PROXY=1` | take addresses from `X-Forwarded-For`; only behind a proxy |
 | `MP_BOTS` | Dogfight: bots join until there are this many pilots, 0 (none) to 8 |
 | `MP_MINI_BOTS` | the same for the mini games, 4 unless set |
+| `MP_FRONT_BOTS` | Front: bots fill both sides up to so many pilots together, 12 unless set, 0 for none |
 | `MP_BOT_LEVEL` | `EASY`, `MEDIUM`, `HARD`, `ACE` or `MIXED` (the default) |
 | `MP_CHECK` | `on` (the default): shots through walls and impossible movements don't count; `log`: they are only noted in the log; `off` |
 
