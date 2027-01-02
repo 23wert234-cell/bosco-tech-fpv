@@ -190,6 +190,7 @@ pub enum Set {
     InvertPitch,
     Keys,
     Buttons,
+    AutoShoot,
     Recalibrate,
     Phone,
     UiSize,
@@ -281,6 +282,7 @@ const PAGES: [(usize, &[Row]); 9] = [
         row(Set::InvertPitch, "", "INVERT PITCH", "swaps nose up and nose down."),
         row(Set::Keys, "DEVICES", "KEYS", "the keys of the keyboard. Pick an action, then press its new key."),
         row(Set::Buttons, "", "CONTROLLER BUTTONS", "pick an action, then press its new button."),
+        row(Set::AutoShoot, "", "AUTO SHOOT", "Dogfight: with an FPV radio the guns fire by themselves when you point them at someone."),
         row(Set::Recalibrate, "", "RECALIBRATE", "measures the sticks of your controller or radio again."),
         row(Set::Phone, "", "PHONE CONTROLS", "touch sticks and menus for fingers: by themselves, always or never."),
     ]),
@@ -430,6 +432,7 @@ impl Opts {
             Set::InvertPitch => onoff(self.invert),
             Set::Keys => if self.keys == key_binds_defaults() { "DEFAULT" } else { "CUSTOM" }.into(),
             Set::Buttons => if self.pad_binds == pad_binds_defaults() { "DEFAULT" } else { "CUSTOM" }.into(),
+            Set::AutoShoot => if self.auto_shoot { "WITH A RADIO" } else { "OFF" }.into(),
             Set::Recalibrate => if a.calibrated { "SAVED" } else { "NOT SET" }.into(),
             #[cfg(target_arch = "wasm32")]
             Set::Phone => platform::phone_controls(0).into(),
@@ -537,6 +540,7 @@ impl Opts {
             Set::Sensitivity => up(&mut self.sens, SENS_LEVELS.len()),
             Set::Deadzone => up(&mut self.dz, DEADZONE_LEVELS.len()),
             Set::InvertPitch => self.invert ^= true,
+            Set::AutoShoot => self.auto_shoot ^= true,
             // (the main loop opens these)
             Set::Keys | Set::Buttons | Set::Recalibrate | Set::OsdLayout | Set::Place | Set::Pad => {}
             Set::Phone => {
@@ -1028,7 +1032,7 @@ mod tests {
         let mut seen = vec![0; n];
         all().for_each(|(_, r)| seen[r.set as usize] += 1);
         assert!(seen.iter().all(|&s| s == 1), "{seen:?}");
-        assert_eq!(n, 68);
+        assert_eq!(n, 69);
         for (p, l) in PAGES {
             assert!(!l[0].head.is_empty(), "page {p} begins with a heading");
             // its page can be reached from an entry
