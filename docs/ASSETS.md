@@ -8,6 +8,7 @@ The project began on 19 December 2026 as a fan-made remake of TRYP FPV and used 
 
 What took their place:
 
+* Everything of KAMIKAZE FRONT (vehicles, posts, nets, trenches, craters, its sounds) is made by our own code in `src/front/`, without files.
 * Sounds: own synthesis, tools/own_audio.py and tools/quad_audio.py.
 * Ground pictures and signs: own, made with tools/own_materials.py from CC0 surfaces of ambientCG (Gravel041, Concrete036, Rock030, linked below).
 * Maps: own work on open survey data, see [PLACES](PLACES.md).

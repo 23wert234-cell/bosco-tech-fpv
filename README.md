@@ -479,6 +479,8 @@ FIBRE can't be jammed, but is slower, has 600 m and tears when it is pulled arou
 Nets and cages hold a blast, their backs are open. The static is even with REDUCED FLASHES on. All
 rules: [docs/FRONT.md](docs/FRONT.md).
 
+![Kamikaze before, and the Front: under a net, next to a jammer, a convoy, trenches, the end of a round](docs/pr/front.jpg)
+
 **Loadout.** DRONE > DOGFIGHT LOADOUT (or the last row of SOLO > DOGFIGHT) keeps an
 aircraft of its own for Dogfight, KAMIKAZE LOADOUT another for Kamikaze. USE GARAGE DRONE, the
 default, flies the one from DRONE > GARAGE; with OWN DRONE the rows of the garage
