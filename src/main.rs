@@ -14934,7 +14934,7 @@ async fn main() {
                             menu_sub = minigames::MENU;
                             menu_sel = 0;
                         }
-                        "RACING SERVER" | "FREESTYLE SERVER" | "KAMIKAZE FRONT SERVER" | "KAMIKAZE CLASSIC SERVER" | "DOGFIGHT SERVER" | "MINI GAMES SERVER" => {
+                        "RACING SERVER" | "FREESTYLE SERVER" | "KAMIKAZE: FRONT" | "KAMIKAZE: CLASSIC" | "DOGFIGHT SERVER" | "MINI GAMES SERVER" => {
                             // the race starts when the server has told its map
                             mp_mode = entry.map_or(0, |e| pages::mode_of(e.name));
                             mp_client = Some(net::NetClient::connect(

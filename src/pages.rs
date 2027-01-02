@@ -75,8 +75,8 @@ const ENTRIES: [&[Entry]; 6] = [
     &[
         entry("RACING SERVER", 0, "Races against other pilots. Everybody starts at the same moment."),
         entry("FREESTYLE SERVER", 0, "Fly freely together with other pilots."),
-        entry("KAMIKAZE FRONT SERVER", 0, "Two sides and a line between them: jammers, fibre, scouts, convoys."),
-        entry("KAMIKAZE CLASSIC SERVER", 0, "Everybody for himself: blow up vehicles, and each other."),
+        entry("KAMIKAZE: FRONT", 0, "Two sides and a line between them: jammers, fibre, nets, convoys."),
+        entry("KAMIKAZE: CLASSIC", 0, "Everybody against everybody: blow up vehicles, and each other."),
         entry("DOGFIGHT SERVER", 0, "Guns against other pilots and bots."),
         entry("MINI GAMES SERVER", 0, "The mini games with other pilots."),
         entry("LEAVE SERVER", 0, "Ends the connection. You go on flying alone."),
@@ -115,10 +115,10 @@ pub fn entries(tab: usize, connected: bool) -> Vec<&'static Entry> {
 pub fn mode_of(name: &str) -> u8 {
     match name {
         "FREESTYLE SERVER" => 1,
-        "KAMIKAZE CLASSIC SERVER" => 2,
+        "KAMIKAZE: CLASSIC" => 2,
         "DOGFIGHT SERVER" => 3,
         "MINI GAMES SERVER" => net::proto::MINI,
-        "KAMIKAZE FRONT SERVER" => net::proto::FRONT,
+        "KAMIKAZE: FRONT" => net::proto::FRONT,
         _ => 0,
     }
 }
