@@ -51,8 +51,10 @@ mod look;
 #[cfg(test)]
 mod solid_maps;
 mod local;
+mod solid_make;
 mod maps;
 mod minigames;
+mod front;
 mod motors;
 mod nature;
 mod gpu;
@@ -3540,15 +3542,17 @@ struct VtxParams {
     lens: f32,
     blur: f32,
     on: [f32; 4],
+    /// 1: nothing of it flashes, see `calmed`
+    calm: f32,
 }
 
 fn vtx_params(p: usize) -> VtxParams {
     match p {
-        0 => VtxParams { grain: 0.04, stat: 0.03, interf: 0.08, breakup: 0.00, chroma: 0.0009, wash: 0.05, flick: 0.015, sat: 1.02, lens: 0.10, blur: 0.08, on: [1.0, 1.0, 1.0, 1.0] },
-        1 => VtxParams { grain: 0.075, stat: 0.07, interf: 0.24, breakup: 0.04, chroma: 0.0018, wash: 0.09, flick: 0.035, sat: 0.94, lens: 0.15, blur: 0.15, on: [1.0, 1.0, 1.0, 1.0] },
-        2 => VtxParams { grain: 0.13, stat: 0.15, interf: 0.45, breakup: 0.12, chroma: 0.0026, wash: 0.14, flick: 0.065, sat: 0.88, lens: 0.19, blur: 0.22, on: [1.0, 1.0, 1.0, 1.0] },
-        3 => VtxParams { grain: 0.20, stat: 0.26, interf: 0.72, breakup: 0.28, chroma: 0.0036, wash: 0.20, flick: 0.11, sat: 0.80, lens: 0.24, blur: 0.30, on: [1.0, 1.0, 1.0, 1.0] },
-        _ => VtxParams { grain: 0.28, stat: 0.40, interf: 0.95, breakup: 0.52, chroma: 0.0052, wash: 0.28, flick: 0.16, sat: 0.68, lens: 0.28, blur: 0.44, on: [1.0, 1.0, 1.0, 1.0] },
+        0 => VtxParams { grain: 0.04, stat: 0.03, interf: 0.08, breakup: 0.00, chroma: 0.0009, wash: 0.05, flick: 0.015, sat: 1.02, lens: 0.10, blur: 0.08, on: [1.0, 1.0, 1.0, 1.0], calm: 0.0 },
+        1 => VtxParams { grain: 0.075, stat: 0.07, interf: 0.24, breakup: 0.04, chroma: 0.0018, wash: 0.09, flick: 0.035, sat: 0.94, lens: 0.15, blur: 0.15, on: [1.0, 1.0, 1.0, 1.0], calm: 0.0 },
+        2 => VtxParams { grain: 0.13, stat: 0.15, interf: 0.45, breakup: 0.12, chroma: 0.0026, wash: 0.14, flick: 0.065, sat: 0.88, lens: 0.19, blur: 0.22, on: [1.0, 1.0, 1.0, 1.0], calm: 0.0 },
+        3 => VtxParams { grain: 0.20, stat: 0.26, interf: 0.72, breakup: 0.28, chroma: 0.0036, wash: 0.20, flick: 0.11, sat: 0.80, lens: 0.24, blur: 0.30, on: [1.0, 1.0, 1.0, 1.0], calm: 0.0 },
+        _ => VtxParams { grain: 0.28, stat: 0.40, interf: 0.95, breakup: 0.52, chroma: 0.0052, wash: 0.28, flick: 0.16, sat: 0.68, lens: 0.28, blur: 0.44, on: [1.0, 1.0, 1.0, 1.0], calm: 0.0 },
     }
 }
 
@@ -3566,6 +3570,14 @@ fn vtx_params_scaled(preset: usize, intensity: f32) -> VtxParams {
     p.sat = 1.0 + (p.sat - 1.0) * k.min(1.1);
     p.lens *= k;
     p.blur *= k;
+    p
+}
+
+/// For REDUCED FLASHES: no bands, tears and jumps, no whiteouts, and the same
+/// brightness all the time; grain and pale colours still tell a weak signal.
+fn calmed(mut p: VtxParams) -> VtxParams {
+    p.on[1] = 0.0;
+    p.calm = 1.0;
     p
 }
 
@@ -3640,7 +3652,7 @@ void main() {
     col *= 1.0 - smoothstep(0.28, 0.68, r2) * 0.28 * min(lens_k * 2.2, 1.0);
     // Rare brief RF whiteout only at severe link degradation
     float dp = sin(u_time * 1.13) * sin(u_time * 0.371);
-    col = mix(col, vec3(0.88), step(0.988 - bad * 0.05, dp) * 0.22 * u_on.x);
+    col = mix(col, vec3(0.88), step(0.988 - bad * 0.05, dp) * 0.22 * (1.0 - u_p2.w) * u_on.x);
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }"#;
 
@@ -3719,7 +3731,8 @@ void main() {
     float beehive = smoothstep(0.35, 0.95, bad);
     if (beehive > 0.001) {
         vec2 streak_cell = vec2(floor(uv.x * 160.0), floor(uv.y * 240.0));
-        float streak_n = h21(streak_cell + floor(u_time * 30.0) * vec2(13.7, 7.3));
+        // (small numbers: with large ones h21 runs out of digits and makes a grid)
+        float streak_n = h21(streak_cell + mod(floor(u_time * 30.0), 89.0) * vec2(1.37, 0.73));
         col += step(1.0 - beehive * beehive * 0.004, streak_n) * (0.16 + bad * 0.24) * u_on.x;
         col -= step(streak_n, beehive * beehive * 0.002) * 0.16 * u_on.x;
     }
@@ -3741,7 +3754,7 @@ void main() {
     col = mix(col, mix(col, rb_col * (0.55 + 0.65 * luma_of(col)), 0.72), rb_w);
 
     // 7. Subtle AGC brightness fluctuation + analog WDR contrast / saturation wash
-    float agc = 1.0 + (h21(vec2(floor(u_time * 24.0), 7.0)) - 0.5) * (u_p2.z + bad * 0.08) * u_on.x;
+    float agc = 1.0 + (h21(vec2(floor(u_time * 24.0), 7.0)) - 0.5) * (u_p2.z + bad * 0.08) * (1.0 - u_p2.w) * u_on.x;
     col *= agc;
 
     float lum = luma_of(col);
@@ -3910,7 +3923,7 @@ impl VtxFx {
                 }
                 qgl::glUniform4f(prog.loc[12], p.on[0], p.on[1], p.on[2], p.on[3]);
                 qgl::glUniform4f(prog.loc[13], p.grain, p.stat, p.interf, p.breakup);
-                qgl::glUniform4f(prog.loc[14], p.chroma, p.wash, p.flick, 0.0);
+                qgl::glUniform4f(prog.loc[14], p.chroma, p.wash, p.flick, p.calm);
                 qgl::glUniform1f(prog.loc[15], flip);
                 qgl::glDrawArrays(qgl::GL_TRIANGLE_STRIP, 0, 4);
             }
@@ -5093,6 +5106,17 @@ fn mp_spawn_offset(id: u32, mp_mode: u8, in_mp: bool) -> (f32, f32) {
     const SLOTS: u32 = 12;
     let angle = (id % SLOTS) as f32 * (std::f32::consts::TAU / SLOTS as f32);
     (angle.cos() * KAMIKAZE_RING_R, angle.sin() * KAMIKAZE_RING_R)
+}
+
+/// Which of these places is free for us.
+fn mp_seat(mp: Option<&net::NetClient>, mp_mode: u8) -> u32 {
+    let pad = active_pad().0;
+    mp.map_or(0, |m| {
+        m.free_seat(|s| {
+            let (x, z) = mp_spawn_offset(s, mp_mode, true);
+            pad + Vec3::new(x, 0.0, z)
+        })
+    })
 }
 
 fn place_on_pad_mp(d: &mut Drone, terr: &Terrain, id: u32, mp_mode: u8, in_mp: bool) {
@@ -12594,10 +12618,11 @@ async fn main() {
     // the row being typed into: false the name, true the address
     let mut mp_edit: Option<(bool, String)> = None;
     let mut mp_client: Option<net::NetClient> = None;
-    let mut mp_mode: u8 = 0; // 0 = RACING, 1 = FREESTYLE, 2 = KAMIKAZE, 3 = DOGFIGHT, 4 = MINI GAMES
+    let mut mp_mode: u8 = 0; // 0 = RACING, 1 = FREESTYLE, 2 = KAMIKAZE, 3 = DOGFIGHT, 4 = MINI GAMES, 5 = FRONT
     let mut pvp = pvp::Pvp::new().await;
     let mut games = minigames::MiniGames::new().await;
     let mut sentries = sentry::Sentries::new();
+    let mut front = front::FrontGame::new().await;
     // the bots of a dogfight, where this game flies them
     let mut crew = bots::Host::default();
     let mut mp_notice_t = 0.0f32;
@@ -12606,19 +12631,26 @@ async fn main() {
     let mut mp_notice_txt = String::new();
     // dev hook: BOSCO_MP=<mode> joins a server at once (BOSCO_MP_HOST)
     if let Some(m) = hook::var("BOSCO_MP").ok().and_then(|v| v.parse::<u8>().ok()) {
-        mp_mode = m.min(net::proto::MINI);
+        mp_mode = m.min(net::proto::FRONT);
         mp_client = Some(net::NetClient::connect(&mp_profile.host_for(mp_mode), mp_mode, &mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt)));
     }
     // dev hook: BOSCO_SOLO=<bots>:<level>:<map> starts a dogfight against bots,
-    // or a mini game with the name of an arena
+    // or a mini game with the name of an arena; FRONT:<bots>:<level>:<map> a front
     if let Ok(v) = hook::var("BOSCO_SOLO") {
-        let v: Vec<&str> = v.split(':').collect();
+        let mut v: Vec<&str> = v.split(':').collect();
+        let at_front = v[0] == "FRONT" && v.len() > 1;
+        if at_front {
+            v.remove(0);
+        }
         let level = v.get(1).and_then(|l| net::proto::LEVELS.iter().position(|x| x == l)).unwrap_or(4);
         let craft = net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt);
         let bots = v[0].parse().unwrap_or(3);
         mp_client = Some(if let Some(a) = v.get(2).and_then(|n| minigames::rules::arena::named(n)) {
             mp_mode = net::proto::MINI;
             net::NetClient::solo_mini(a, bots, level as u8, &mp_profile.name, craft)
+        } else if at_front {
+            mp_mode = net::proto::FRONT;
+            net::NetClient::solo_front(v.get(2).unwrap_or(&mp_profile.front_map()), bots, level as u8, &mp_profile.name, craft)
         } else {
             mp_mode = 3;
             net::NetClient::solo(v.get(2).unwrap_or(&""), bots, level as u8, &mp_profile.name, craft)
@@ -13032,6 +13064,7 @@ async fn main() {
     // dev hook: park the drone in front of gate N to inspect gate shapes
     let gate_shot: Option<usize> = hook::var("BOSCO_GATESHOT").ok().and_then(|v| v.parse().ok());
     // dev hook: dump a screenshot at the moment of finishing
+    let rush: u32 = hook::var("BOSCO_RUSH").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let finish_shot: Option<String> = hook::var("BOSCO_SHOT_ON_FINISH").ok();
     let mut menu = hook::var("BOSCO_NOMENU").is_err();
     // true while the menu was opened from a live race (pause -> Q): ESC on
@@ -13772,6 +13805,7 @@ async fn main() {
                     pages::KEYS => headed("KEYS OF THE KEYBOARD", plain(bind_rows(&binds, bind_sel), &|_| false)),
                     pages::BUTTONS => headed("BUTTONS OF THE CONTROLLER", plain(pad_bind_rows(&pad_binds, pad_bind_sel), &|_| false)),
                     pages::DOGFIGHT => headed("DOGFIGHT AGAINST BOTS", plain(mp_profile.solo_rows(), &|i| (1..4).contains(&i))),
+                    pages::FRONT => headed("KAMIKAZE FRONT AGAINST BOTS", plain(mp_profile.front_rows(), &|i| i > 0)),
                     minigames::MENU => match vote {
                         Some(mp) => headed("VOTE FOR THE NEXT GAME", plain(minigames::vote_rows(mp), &|_| false)),
                         None if menu_tab == pages::ONLINE => Vec::new(),
@@ -13826,6 +13860,11 @@ async fn main() {
             // before the first words to the server, which tell it
             mp.set_profile(&mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt), mp_profile.loadouts.arms());
             mp.poll(if paused && mp.is_solo() { 0.0 } else { dt });
+            // dev hook: BOSCO_RUSH=<n> lets so much more time pass in SOLO,
+            // with --benchmark only until it measures
+            if mp.is_solo() && bench.as_ref().is_none_or(light::Bench::warms) {
+                (0..rush).for_each(|_| mp.poll(dt));
+            }
             let wanted = mp.map_to_load().map(|m| worlds.iter().position(|w| w.world == m).ok_or(m));
             if let Some(Err(m)) = wanted {
                 mp_notice_txt = maps::gone(m).map(|t| t + touch::say("  -  TAP LIST TO VOTE FOR ANOTHER MAP", "  -  HOLD [TAB] TO VOTE FOR ANOTHER MAP")).unwrap_or_else(|| format!("UPDATE THE GAME TO FLY ON {}", m.to_uppercase()));
@@ -14578,6 +14617,7 @@ async fn main() {
                         }
                         p if shelf::is_page(p) => shelf.turn(p, row, dir),
                         pages::DOGFIGHT => mp_profile.solo_turn(row, dir),
+                        pages::FRONT => mp_profile.front_turn(row, dir),
                         // the vote has nothing to adjust
                         minigames::MENU if menu_tab != pages::ONLINE => minigames::solo_turn(&mut mp_profile, row, dir),
                         pages::TRACK => {
@@ -14751,9 +14791,9 @@ async fn main() {
                             menu_sub = minigames::MENU;
                             menu_sel = 0;
                         }
-                        "RACING SERVER" | "FREESTYLE SERVER" | "KAMIKAZE SERVER" | "DOGFIGHT SERVER" | "MINI GAMES SERVER" => {
+                        "RACING SERVER" | "FREESTYLE SERVER" | "KAMIKAZE: FRONT" | "KAMIKAZE: CLASSIC" | "DOGFIGHT SERVER" | "MINI GAMES SERVER" => {
                             // the race starts when the server has told its map
-                            mp_mode = act as u8;
+                            mp_mode = entry.map_or(0, |e| pages::mode_of(e.name));
                             mp_client = Some(net::NetClient::connect(
                                 &mp_profile.host_for(mp_mode),
                                 mp_mode,
@@ -14824,6 +14864,10 @@ async fn main() {
                     let craft = net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt);
                     mp_mode = 3;
                     mp_client = Some(net::NetClient::solo(mp_profile.arena(), mp_profile.bots, mp_profile.level, &mp_profile.name, craft));
+                } else if menu_sub == pages::FRONT && act == 0 {
+                    let craft = net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt);
+                    mp_mode = net::proto::FRONT;
+                    mp_client = Some(net::NetClient::solo_front(mp_profile.front_map(), mp_profile.front_bots, mp_profile.level, &mp_profile.name, craft));
                 } else if menu_sub == pages::DOGFIGHT && act == 4 {
                     menu_sub = loadout::DOGFIGHT;
                     menu_sel = 0;
@@ -15109,6 +15153,7 @@ async fn main() {
                 }
                 crew = bots::Host::default();
                 games.enter().await;
+                front.leave();
                 furns = if race_mode == 1 {
                     Vec::new()
                 } else {
@@ -15154,6 +15199,9 @@ async fn main() {
                 } else {
                     Some(shelf.flight.as_ref().map_or(w.world.clone(), |f| format!("custom/{}", f.map.name)))
                 };
+                if let Some(mp) = &mp_client {
+                    mp.give_land(|| solid_make::land(&wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }));
+                }
                 spawn::enter(start_key.as_deref(), set_drone_class, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles });
                 if std::mem::take(&mut pick_next) && start_key.is_some() {
                     picker = Some(spawn::Pick::new(pretty_world(&w.world), None));
@@ -15163,7 +15211,7 @@ async fn main() {
                 place_on_pad_mp(
                     &mut drone,
                     &terrain,
-                    mp_client.as_ref().map_or(0, |m| m.seat()),
+                    mp_seat(mp_client.as_ref(), mp_mode),
                     mp_mode,
                     mp_client.is_some(),
                 );
@@ -15222,12 +15270,15 @@ async fn main() {
             drone = Drone::new();
             drone.acro = acro;
             spawn::enter(start_key.as_deref(), set_drone_class, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles });
-            place_on_pad_mp(&mut drone, &terrain, mp_client.as_ref().map_or(0, |m| m.seat()), mp_mode, mp_client.is_some());
+            place_on_pad_mp(&mut drone, &terrain, mp_seat(mp_client.as_ref(), mp_mode), mp_mode, mp_client.is_some());
             if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 3) {
                 pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, false);
             }
             if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == net::proto::MINI) {
                 games.place(&mut drone, mp, &terrain, false);
+            }
+            if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == net::proto::FRONT) {
+                front.place(&mut drone, mp, &terrain);
             }
             kbd_thr = 0.0;
             touch::rest();
@@ -15481,7 +15532,7 @@ async fn main() {
                 spectate = false;
             } else {
                 let solo = mp_client.as_ref().is_some_and(|m| m.is_solo());
-                mp_notice_txt = if solo && mp_mode == net::proto::MINI { "NO RESTART IN THE MINI GAMES" } else if solo { "NO RESTART IN A DOGFIGHT" } else { "RESTART DISABLED IN MULTIPLAYER" }.to_string();
+                mp_notice_txt = if solo && mp_mode == net::proto::MINI { "NO RESTART IN THE MINI GAMES" } else if solo && mp_mode == net::proto::FRONT { "NO RESTART AT THE FRONT" } else if solo { "NO RESTART IN A DOGFIGHT" } else { "RESTART DISABLED IN MULTIPLAYER" }.to_string();
                 mp_notice_t = 2.0;
                 eprintln!("mp: restart disabled in multiplayer");
             }
@@ -15512,11 +15563,18 @@ async fn main() {
         }
         // Kamikaze server: manual self-destruct / detonate trigger (destroys everything in blast radius!)
         let mut kami_blasted_this_frame = false;
-        if !menu && !paused && !overlay && mp_client.is_some() && mp_mode == 2 && drone.crash_t <= 0.0
+        let front_on = mp_client.is_some() && mp_mode == net::proto::FRONT;
+        if !front_on {
+            front.leave_mode();
+        }
+        // is there a charge in this drone?
+        let charged = mp_client.is_some() && mp_mode == 2 || front_on && front.charged();
+        let cam_dur = if front_on { 2.4 } else { KAMIKAZE_CAM_DUR };
+        let boom_key = !menu && !paused && !overlay && drone.crash_t <= 0.0
             && (is_key_pressed(key_from_code(binds.detonate))
                 || touch::did("boom")
-                || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.detonate)))
-        {
+                || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.detonate)));
+        if boom_key && charged {
             let bpos = drone.pos;
             shake = 0.45;
             hit_flash = 0.35;
@@ -15551,7 +15609,7 @@ async fn main() {
             kami_world_dirty = true;
             kami_blasted_this_frame = true;
             drone.crash(28.0, Vec3::Y);
-            drone.crash_t = KAMIKAZE_CAM_DUR;
+            drone.crash_t = cam_dur;
             blast_cam = Some(BlastCam {
                 pos: bpos,
                 t: 0.0,
@@ -15562,7 +15620,7 @@ async fn main() {
             eprintln!("kamikaze: detonation at {bpos:?} (destroyed {hit_n} objects)!");
         }
         // the other pilots' blasts, and being caught in one
-        if let Some(mp) = mp_client.as_mut().filter(|_| mp_mode == 2 && !paused) {
+        if let Some(mp) = mp_client.as_mut().filter(|_| matches!(mp_mode, 2 | net::proto::FRONT) && !paused) {
             let begin = net::clock();
             while let Some(b) = mp.next_blast() {
                 let n_debris = debris.len();
@@ -15625,12 +15683,9 @@ async fn main() {
                 kami_safe_t = (kami_safe_t - dt).max(0.0);
             }
             if mp_client.is_some() && mp_mode == 2 {
-                if let Some(mp) = &mp_client {
-                    flee::step(&mut kami_targets, &flee::threats(mp, &drone), get_time() as f32, dt);
-                }
                 step_kamikaze_targets(&mut kami_targets, &terrain, dt);
-                if let Some(mp) = &mp_client {
-                    mp.sync_targets(&mut kami_targets, &terrain);
+                if let Some(mp) = &mut mp_client {
+                    mp.sync_targets(&mut kami_targets, &terrain, &drone, dt);
                 }
             }
             if let Some(bc) = blast_cam.as_mut() {
@@ -15687,10 +15742,13 @@ async fn main() {
                 drone.batt_mah = active_spec.batt_mah;
                 let (cur_pad, cur_pad_yaw) = active_pad();
                 let pilot_home = pilot_station(cur_pad, cur_pad_yaw, &terrain).0;
-                let (cur_lq, _) = link_quality_from_pad(drone.pos, pilot_home);
-                let ([f_pit, f_rol, f_yw, f_thr], rxloss_now) =
+                let cur_lq = if front_on { front.lq() } else { link_quality_from_pad(drone.pos, pilot_home).0 };
+                let ([f_pit, f_rol, f_yw, mut f_thr], rxloss_now) =
                     rc_link_filter(cur_lq, [pit, rol, yw, thr], &mut rc_held, tick);
                 rc_rxloss = rxloss_now;
+                if front_on && mp_client.as_ref().is_some_and(|mp| front.holds(mp)) {
+                    f_thr = 0.0;
+                }
                 if is_wing(set_drone_class) {
                     wing::prepare(&mut drone, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles });
                 }
@@ -15721,12 +15779,16 @@ async fn main() {
                     !menu || drone.timed,
                     active_spec,
                 );
+                if let Some(mp) = mp_client.as_ref().filter(|_| front_on) {
+                    front.slow(&mut drone, dt);
+                    front.keep(&mut drone, mp);
+                }
                 if drone.ev_respawn && drone.real {
                     kbd_thr = 0.0;
                     touch::rest();
                 }
                 if drone.ev_respawn && mp_client.is_some() && mp_mode == 2 {
-                    let pid = mp_client.as_ref().map_or(0, |m| m.seat());
+                    let pid = mp_seat(mp_client.as_ref(), mp_mode);
                     place_on_pad_mp(&mut drone, &terrain, pid, mp_mode, true);
                     touch::rest();
                     kami_safe_t = 0.6;
@@ -15736,6 +15798,11 @@ async fn main() {
                 }
                 if let Some(mp) = mp_client.as_ref().filter(|_| drone.ev_respawn && mp_mode == net::proto::MINI) {
                     games.place(&mut drone, mp, &terrain, false);
+                }
+                if let Some(mp) = mp_client.as_ref().filter(|_| drone.ev_respawn && front_on) {
+                    front.place(&mut drone, mp, &terrain);
+                    touch::rest();
+                    kbd_thr = 0.0;
                 }
             }
             if let Some(mp) = mp_client.as_mut() {
@@ -15765,9 +15832,13 @@ async fn main() {
                     }
                 }
                 // Kamikaze mode: ramming another pilot's drone or a moving target triggers a blast + env destruction!
-                if mp_mode == 2 && drone.crash_t <= 0.0 && kami_safe_t <= 0.0 && !kami_blasted_this_frame {
-                    let mut hit_pos: Option<(Vec3, Vec3)> = None;
-                    for pose in mp.peers.values().filter_map(|p| p.now).filter(|p| p.flags & net::proto::F_CRASHED == 0) {
+                let at_front = front_on && front.hits(&drone, mp);
+                if at_front && !charged {
+                    drone.crash(28.0, Vec3::Y);
+                }
+                if (mp_mode == 2 || at_front && charged) && drone.crash_t <= 0.0 && kami_safe_t <= 0.0 && !kami_blasted_this_frame {
+                    let mut hit_pos: Option<(Vec3, Vec3)> = at_front.then_some((drone.pos, Vec3::Y));
+                    for pose in mp.peers.values().filter(|_| !at_front).filter_map(|p| p.now).filter(|p| p.flags & (net::proto::F_CRASHED | net::proto::F_SAFE) == 0) {
                         let d = drone.pos - pose.pos;
                         if d.length() < 4.5 {
                             hit_pos = Some((drone.pos, d.try_normalize().unwrap_or(Vec3::Y)));
@@ -15815,7 +15886,7 @@ async fn main() {
                         kami_world_dirty = true;
                         kami_blasted_this_frame = true;
                         drone.crash(28.0, n);
-                        drone.crash_t = KAMIKAZE_CAM_DUR;
+                        drone.crash_t = cam_dur;
                         blast_cam = Some(BlastCam {
                             pos: bpos,
                             t: 0.0,
@@ -15970,6 +16041,33 @@ async fn main() {
                 mp_notice_t = 2.6;
             }
         }
+        if let Some(mp) = mp_client.as_mut().filter(|_| front_on && !paused) {
+            front.demo(&mut drone, mp, &terrain, set_cam_tilt, dt);
+            let free = !menu && !overlay && !typing && cal_phase == 0 && !is_key_down(KeyCode::Tab) && !mp.voting();
+            let pick = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4].into_iter().position(is_key_pressed).map(|k| k as u8);
+            let keys = front::Keys { pick: pick.filter(|_| free), next: boom_key, roll: if free { rol } else { 0.0 }, idle: thr < 0.08 };
+            let todo = front.step(mp, &drone, keys, &terrain, &mut obstacles, &mut pvp, dt, mv * v_crash);
+            if todo.trees {
+                obstacle_gen += 1;
+            }
+            if todo.place && drone.crash_t <= 0.0 {
+                front.place(&mut drone, mp, &terrain);
+                kbd_thr = 0.0;
+                touch::rest();
+            }
+            shake = shake.max(front.shake());
+            if let Some(f) = todo.fell {
+                explosions.wreck(drone.pos, &|x, z| ground_or_water(&terrain, &water, x, z));
+                // its charge does not go off
+                kami_blasted_this_frame = true;
+                shake = 0.45;
+                hit_flash = if f.rammed { 0.35 } else { 0.15 };
+                drone.crash(28.0, Vec3::Y);
+                drone.crash_t = cam_dur;
+                mp_notice_txt = f.text;
+                mp_notice_t = if mp_notice_txt.is_empty() { 0.0 } else { 2.6 };
+            }
+        }
         if let Some(mp) = mp_client.as_mut() {
             let near_pad = drone.pos.distance(active_pad().0) < KAMIKAZE_RING_R + 4.0;
             let safe = mp_mode == 2 && (kami_safe_t > 0.0 || near_pad);
@@ -15977,6 +16075,7 @@ async fn main() {
                 | match mp_mode {
                     3 => pvp.flags(&drone),
                     net::proto::MINI => games.flags(&drone),
+                    net::proto::FRONT => front.flags(&drone),
                     _ => 0,
                 };
             mp.send_state(&drone, gates.len(), flags, [rol, pit, yw]);
@@ -16076,7 +16175,7 @@ async fn main() {
         if drone.ev_crash {
             // issue #45: leave a mark on the ground under the crash
             let now = get_time() as f32;
-            if mp_client.is_some() && mp_mode == 2 && !drone.drowned && !kami_blasted_this_frame && kami_safe_t <= 0.0 {
+            if charged && !drone.drowned && !kami_blasted_this_frame && kami_safe_t <= 0.0 {
                 // Kamikaze server: slamming into any building, tree, rock, car, or ground explodes & destroys it!
                 let look = explosions.choice();
                 let hit_n = kamikaze_detonate_world(
@@ -16106,7 +16205,7 @@ async fn main() {
                     mp.send_blast(drone.pos, look, &kami_targets);
                 }
                 kami_world_dirty = true;
-                drone.crash_t = KAMIKAZE_CAM_DUR;
+                drone.crash_t = cam_dur;
                 blast_cam = Some(BlastCam {
                     pos: drone.pos,
                     t: 0.0,
@@ -16945,6 +17044,9 @@ async fn main() {
             let pad = PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed).then_some(spawn::Pad { go: stick_go, turn: stick_turn, held, pressed: held & pad_pressed_mask });
             p.step(&wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, set_drone_class, &mut cam, dt, pad);
         }
+        // at the FRONT a weak link is seen on every kind of goggles
+        let front_sig = front.signal(boom::prefs().soft).filter(|_| front_on && fpv);
+        let vtx_on = set_vtx || front_sig.is_some_and(|s| s < 0.97);
         // issue #121: render the 3D scene offscreen at the chosen scale
         let rs_idx = rscale_env.unwrap_or(set_rscale).min(RENDER_SCALES.len() - 1);
         let win = scale::window_size();
@@ -16961,7 +17063,7 @@ async fn main() {
             None => {
                 // the VTX post-process needs an offscreen scene even at
                 // native scale, so build one here when it is on
-                if set_vtx && !menu && !shelf.building() && picker.is_none() {
+                if vtx_on && !menu && !shelf.building() && picker.is_none() {
                     let (w, h) = (win.x.round() as u32, win.y.round() as u32);
                     if scene_rt.as_ref().map(|r| (r.1, r.2)) != Some((w, h)) {
                         let rt = render_target_ex(
@@ -17006,6 +17108,8 @@ async fn main() {
                     }
                     None => (cam.position, cam.target),
                 }
+            } else if let Some(n) = v.strip_prefix("front:") {
+                n.parse().ok().and_then(|n| front.view(n)).unwrap_or((cam.position, cam.target))
             } else {
                 // several views parted by ';' take turns, 25 frames each;
                 // one that starts with '=' is in map coordinates
@@ -17951,7 +18055,10 @@ async fn main() {
         // Remote multiplayer drones, each with its own airframe
         if let Some(mp) = mp_client.as_mut() {
             mp.draw_peers(cam.position, drone.pos, set_night);
-            if matches!(mp_mode, 2 | 3) {
+            if front_on {
+                front.draw(mp, cam.position, |p, r| frustum.sees(p, r));
+            }
+            if matches!(mp_mode, 2 | 3 | net::proto::FRONT) {
                 pvp.draw(Some(mp), cam.position, |p, r| frustum.sees(p, r));
             }
         }
@@ -18169,7 +18276,7 @@ async fn main() {
         // ---- analog VTX post-process (issue #22 v2): must draw BEFORE any
         // deferred 2D HUD/overlay quads so macroquad's 2D batcher never
         // overwrites the VTX blit with an unfiltered rt.texture draw ----
-        if set_vtx && !menu && !shelf.building() && picker.is_none() {
+        if vtx_on && !menu && !shelf.building() && picker.is_none() {
             if let Some((rt, w, _)) = scene_rt.as_ref() {
                 let w = *w;
                 let scene_id = rt.texture.raw_miniquad_id();
@@ -18178,9 +18285,13 @@ async fn main() {
                 let dist = (drone.pos - sig_origin).length();
                 let flick = 0.5 + 0.5 * (gt * 2.7).sin() * (gt * 7.3).sin();
                 let sig = (1.0 - dist / 1400.0).clamp(0.08, 1.0) * (0.82 + 0.18 * flick);
+                let sig = if front_on { front_sig.unwrap_or(1.0) } else { sig };
+                // a digital picture only gets what the link costs it
+                let clean = if set_vtx { 1.0 } else { (1.0 - sig).clamp(0.0, 1.0).sqrt() };
                 let sky_l = (cur_pal.sky[0] + cur_pal.sky[1] + cur_pal.sky[2]) / 3.0;
                 vtx_expo += ((1.25 - sky_l * 0.35) - vtx_expo) * 0.02;
-                let par = vtx_params_scaled(set_vtx_preset, VTX_INTENSITY_LEVELS[set_vtx_intensity]);
+                let par = vtx_params_scaled(set_vtx_preset, VTX_INTENSITY_LEVELS[set_vtx_intensity] * clean);
+                let par = if front_on && boom::prefs().soft { calmed(par) } else { par };
                 let air = drone.vel.length();
                 // the outside replay is not the drone's own breaking-up feed
                 let impact = if replay.is_some() { 0.0 } else { (drone.crash_t / CRASH_RESPAWN_S).clamp(0.0, 1.0) };
@@ -18536,7 +18647,7 @@ async fn main() {
         scale::osd();
         let (sw, sh) = (screen_width(), screen_height());
         let in_osd_edit = menu && menu_sub == 14;
-        let pilot_home = spawn::pilot(&terrain).0;
+        let pilot_home = front.home().filter(|_| front_on).unwrap_or_else(|| spawn::pilot(&terrain).0);
         let home_delta = pilot_home - drone.pos;
         let home_dist = Vec2::new(home_delta.x, home_delta.z).length();
         let mut home_rel = if home_dist > 1.0 {
@@ -18550,7 +18661,7 @@ async fn main() {
         while home_rel < -std::f32::consts::PI {
             home_rel += std::f32::consts::TAU;
         }
-        let (lq, rssi_dbm) = link_quality_from_pad(drone.pos, pilot_home);
+        let (lq, rssi_dbm) = if front_on { (front.percent(), -95 + (front.percent() as f32 * 0.55) as i32) } else { link_quality_from_pad(drone.pos, pilot_home) };
         let lq_col = if lq < 35 {
             Color::new(1.0, 0.30, 0.25, 1.0)
         } else if lq < 65 {
@@ -18564,7 +18675,9 @@ async fn main() {
         // (small quads sag a good deal in every punch)
         let low_v = if is_wing(set_drone_class) { 3.10 } else { 2.90 };
         let low_batt = drone.soc < 0.12 || cell_v < low_v || (amps < 10.0 && cell_v < 3.45);
-        let blink = (get_time() * 3.0) as i64 % 2 == 0;
+        // (steady with REDUCED FLASHES in a FRONT, like all of its warnings)
+        let calm = front_on && boom::prefs().soft;
+        let blink = calm || (get_time() * 3.0) as i64 % 2 == 0;
         // a wing glides with its motor off, so only the switch counts there
         let armed = if is_wing(set_drone_class) { drone.armed } else { drone.rpm > 2000.0 && !drone.on_pad };
         let mah_used = ((1.0 - drone.soc).clamp(0.0, 1.0) * drone.batt_mah) as u32;
@@ -18701,7 +18814,7 @@ async fn main() {
                 } else {
                     scale::ui();
                     scale::set_list_top(if touch::sticks() { 134.0 } else { list_top(&osd_layout, sw, sh) });
-                    mp.draw_tags(cam.matrix(), cam.position, drone.pos, None);
+                    mp.draw_tags(cam.matrix(), cam.position, drone.pos, front_on.then(Vec::new).as_mut());
                 }
                 mp.draw_hud(gates.len());
                 scale::osd();
@@ -18710,6 +18823,9 @@ async fn main() {
                 }
                 if mp_mode == 2 {
                     sentries.draw_hud(&pvp, &cam, &drone);
+                }
+                if front_on {
+                    front.draw_hud(mp, &cam, &drone, &pvp, PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed));
                 }
                 if !overlay || menu || is_key_down(KeyCode::Tab) {
                     scale::ui();
@@ -18732,11 +18848,15 @@ async fn main() {
                 } else {
                     (format!("MP [{m_lbl}]: {}", mp.status), Color::new(1.0, 0.78, 0.25, 0.92))
                 };
-                hud_text(&txt, 16.0, 126.0, 16.0, col);
+                hud_text(&txt, 16.0, if front_on { sh * 0.155 + 55.0 } else { 126.0 }, 16.0, col);
                 if let Some(note) = mp.race_note(false).filter(|_| !drone.finished) {
                     let nw = measure_text(&note, None, 24, 1.0).width;
                     hud_text(&note, (sw - nw) * 0.5, sh * 0.17, 24.0, Color::new(0.55, 0.9, 1.0, 1.0));
                 }
+            }
+            if let Some((txt, col, _)) = mp_client.as_ref().and_then(|m| m.worth_now()).filter(|_| !menu) {
+                let w = measure_text(txt, None, 26, 1.0).width;
+                hud_text(txt, (sw - w) * 0.5, sh * 0.28, 26.0, *col);
             }
             if mp_notice_t > 0.0 && !menu {
                 let note = if mp_notice_txt.is_empty() {
@@ -18748,7 +18868,7 @@ async fn main() {
                 hud_text(
                     note,
                     (sw - nw) * 0.5,
-                    if games.site().is_some() { sh * 0.5 + 40.0 } else { sh * 0.34 },
+                    if games.site().is_some() { sh * 0.5 + 40.0 } else if front_on { sh * 0.43 } else { sh * 0.34 },
                     22.0,
                     Color::new(1.0, 0.45, 0.25, (mp_notice_t / 0.5).clamp(0.0, 1.0)),
                 );
@@ -18825,7 +18945,7 @@ async fn main() {
                     "T H R O T T L E  T O  L A U N C H"
                 } else if wing::stall_warning(&drone) && (get_time() * 8.0) as i64 % 2 == 0 {
                     "S T A L L"
-                } else if (get_time() * 4.0) as i64 % 2 == 0 {
+                } else if calm || (get_time() * 4.0) as i64 % 2 == 0 {
                     cockpit.text()
                 } else {
                     ""
@@ -18837,7 +18957,8 @@ async fn main() {
                 let msg = if drone.soc <= 0.0 { "B A T T E R Y  E M P T Y" } else { "L O W  V O L T A G E" };
                 let tw = measure_text(msg, None, 34, 1.0).width;
                 hud_text(msg, (sw - tw) / 2.0, sh * 0.63, 34.0, Color::new(1.0, 0.30, 0.25, 1.0));
-            } else if lq < 35 && blink {
+            } else if lq < 35 && blink && !front_on {
+                // (a FRONT says itself what is wrong with the link)
                 let msg = "R S S I  L O W";
                 let tw = measure_text(msg, None, 34, 1.0).width;
                 hud_text(msg, (sw - tw) / 2.0, sh * 0.80, 34.0, Color::new(1.0, 0.30, 0.25, 1.0));
@@ -18845,7 +18966,7 @@ async fn main() {
         }
 
         // Course / race status strip cleanly above bottom-left power block
-        if !in_osd_edit && set_osd_mode <= 1 && !(touch::sticks() && mp_client.is_some()) && !(mp_client.is_some() && mp_mode == 4) {
+        if !in_osd_edit && set_osd_mode <= 1 && !(touch::sticks() && mp_client.is_some()) && !(mp_client.is_some() && mp_mode >= 4) {
             // the left thumb would hide it
             let base = if touch::sticks() { 196.0 } else { course_line(&osd_layout, sw, sh, measure_text(&race_label, None, 16, 1.0).width) };
             hud_text(&race_label, 16.0, base, 16.0, Color::new(1.0, 1.0, 1.0, 0.65));
@@ -18922,7 +19043,7 @@ async fn main() {
             draw_line(cx, cy - 13.0, cx, cy - 6.5, 3.5, ol);
             draw_line(cx, cy - 13.0, cx, cy - 6.5, 2.0, WHITE);
         }
-        let in_mini = mp_client.is_some() && mp_mode == 4;
+        let in_mini = mp_client.is_some() && mp_mode >= 4;
         if !in_mini {
             hud_text(&format!("GATES {}", drone.gates), screen_width() - 150.0, 30.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
         }
@@ -18941,7 +19062,7 @@ async fn main() {
             hud_text(&txt, (screen_width() - tw) / 2.0, 108.0, 26.0, Color::new(1.0, 0.75, 0.2, 1.0));
         }
         // cracked props (issue #90): warning + repair prompt with progress
-        if drone.damaged && !menu {
+        if drone.damaged && !menu && !front_on {
             let red = Color::new(1.0, 0.45, 0.3, 1.0);
             let msg = if touch::on() {
                 "PROPS DAMAGED - LAND, THEN TAP REPAIR"
@@ -19120,7 +19241,7 @@ async fn main() {
             );
         }
         // issue #95: trick-name flash on completion
-        if trick_pop > 0.0 && !menu {
+        if trick_pop > 0.0 && !menu && !(front_on && drone.crash_t > 0.0) {
             let a = trick_pop.min(0.4) / 0.4;
             let w = measure_text(&trick_pop_txt, None, 30, 1.0).width;
             hud_text(
@@ -19346,7 +19467,9 @@ async fn main() {
             let others = mp_client.as_ref().map_or(Vec::new(), |mp| mp.positions());
             let at = vec2(screen_width() - sz - 16.0, screen_height() - sz - 16.0);
             let (at, sz) = if touch::sticks() { (touch::map_at(), touch::map_size()) } else { (at, sz) };
-            draw_minimap(at.x, at.y, sz, &gates, drone.next, drone.pos, drone.fwd(), &others);
+            if !(front_on && mp_client.as_ref().is_some_and(|mp| front.draw_map(mp, at.x, at.y, sz, drone.pos, drone.fwd()))) {
+                draw_minimap(at.x, at.y, sz, &gates, drone.next, drone.pos, drone.fwd(), &others);
+            }
         }
         if set_sticks && !touch::sticks() {
             let sw = 74.0;
@@ -19388,6 +19511,13 @@ async fn main() {
                 mp.draw_tab_list(&cur_pal.world, &drone, &terrain);
                 scale::osd();
             }
+        }
+        // over the flight display, which goes on behind it
+        if let Some(mp) = mp_client.as_ref().filter(|_| front_on && !menu && !overlay) {
+            scale::ui();
+            front.draw_results(mp);
+            scale::osd();
+            want_finish_shot |= finish_shot.is_some() && mp.moment().3 == net::proto::P_RESULTS && mp.vote.is_some() && frame % 6 == 0;
         }
         if menu && menu_sub == 14 {
             // Betaflight-style live full-screen OSD Layout Editor
@@ -19544,6 +19674,7 @@ async fn main() {
                 pages::MAPS => wl_of(list_free).get(picked).map(|&i| worlds[i].world.as_str()),
                 pages::COURSES => Some(worlds[menu_world].world.as_str()),
                 pages::DOGFIGHT => Some(mp_profile.arena()),
+                pages::FRONT => Some(mp_profile.front_map()),
                 minigames::MENU if menu_tab == pages::ONLINE => menu_sel.checked_sub(1).map(|g| minigames::of_game(g as u8, 0).name),
                 minigames::MENU => Some(mp_profile.place().name),
                 _ => None,
@@ -19758,6 +19889,7 @@ async fn main() {
                 match menu_sub {
                     pages::COURSES => v["map"] = json!(worlds[menu_world].world),
                     pages::DOGFIGHT => v["map"] = json!(mp_profile.arena()),
+                    pages::FRONT => v["map"] = json!(mp_profile.front_map()),
                     3 => {
                         let news: Vec<_> = version::CHANGES.iter().filter(|c| !c.text.is_empty()).map(|c| [version::day(c.date), c.text.clone()]).collect();
                         v["news"] = json!(news);
@@ -19798,7 +19930,7 @@ async fn main() {
             } else {
                 let open = is_key_down(KeyCode::Tab);
                 json!({
-                    "s": "fly", "guns": guns, "boom": mp_client.is_some() && mp_mode == 2, "back": drone.may_go_back(), "armed": drone.armed, "acro": drone.acro,
+                    "s": "fly", "guns": guns, "boom": mp_client.is_some() && matches!(mp_mode, 2 | net::proto::FRONT), "back": drone.may_go_back(), "armed": drone.armed, "acro": drone.acro,
                     "rth": rth != Rth::Off, "fix": drone.damaged || drone.soc < 0.12, "skip": training && !train_done, "blast": blast_cam.is_some(),
                     "mp": mp_client.is_some(), "solo": mp_client.as_ref().is_none_or(|m| m.is_solo()), "rec": recorder.time().is_some(),
                     "replay": set_replay > 0,

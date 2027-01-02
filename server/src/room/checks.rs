@@ -2,6 +2,7 @@
 //! movements (../envelope.rs, ../solid.rs). What can't be is not counted;
 //! nobody is thrown out for it.
 use super::envelope::{can_aim, craft_in, limits, Around, Fault, FAULTS};
+use super::front::field::Field;
 use super::*;
 use std::sync::OnceLock;
 
@@ -33,10 +34,30 @@ pub struct Checks {
     /// the map whose solid things are here or being read
     map: Option<(String, Arc<OnceLock<Option<Solid>>>)>,
     log_at: u32,
+    /// FRONT: its field, and the same with the ends swapped
+    fields: Arc<OnceLock<[Option<Field>; 2]>>,
 }
 
 impl Checks {
-    fn solid(&self, map: &str) -> Option<&Solid> {
+    /// Land that is not read from a file.
+    pub(super) fn put(&mut self, map: String, land: Solid) {
+        self.fields = Arc::new(OnceLock::from(Self::both(&land)));
+        let slot = OnceLock::from(Some(land));
+        self.map = Some((map, Arc::new(slot)));
+    }
+
+    fn both(land: &Solid) -> [Option<Field>; 2] {
+        let f = Field::new(land);
+        let g = f.as_ref().map(Field::swapped);
+        [f, g]
+    }
+
+    /// Of the map that is in `solid`.
+    pub(super) fn field(&self, turned: bool) -> Option<&Field> {
+        self.fields.get()?[turned as usize].as_ref()
+    }
+
+    pub(super) fn solid(&self, map: &str) -> Option<&Solid> {
         self.map.as_ref().filter(|m| m.0 == map)?.1.get()?.as_ref()
     }
 }
@@ -71,18 +92,25 @@ impl Room {
     /// data, nobody is checked against it.
     pub(super) fn load_solid(&mut self) {
         let c = &mut self.checks;
-        let Some(source) = c.source.filter(|_| c.check != Check::Off && matches!(self.mode, 2 | 3)) else { return };
+        let Some(source) = c.source.filter(|_| c.check != Check::Off && matches!(self.mode, 2 | 3) || self.mode == FRONT) else { return };
         // one at a time, however fast the maps change
         if c.map.as_ref().is_some_and(|m| m.0 == self.vote.current || m.1.get().is_none()) {
             return;
         }
         let slot = Arc::new(OnceLock::new());
         c.map = Some((self.vote.current.clone(), slot.clone()));
+        let fields = (self.mode == FRONT).then(Arc::default);
+        if let Some(f) = &fields {
+            c.fields = Arc::clone(f);
+        }
         let map = self.vote.current.clone();
         let read = move || {
             let s = source(&map).and_then(Solid::read);
             if s.is_none() {
                 eprintln!("check: no data for {map}, walls are not checked there");
+            }
+            if let (Some(f), Some(s)) = (fields, &s) {
+                let _ = f.set(Checks::both(s));
             }
             let _ = slot.set(s);
         };
@@ -127,12 +155,13 @@ impl Room {
         let solid = if self.mode >= 2 { self.checks.solid(&self.vote.current) } else { None };
         let full = self.blasts.len() >= MAX_BLASTS;
         let blasts = &self.blasts;
+        let homes = self.front.field.as_ref().zip(self.players.get(&id)).map_or(&[][..], |(f, p)| &f.starts[p.front.side as usize]);
         let holes = |p: [f32; 3]| full || blasts.iter().any(|b| solid::dist(b.pos, p) < HOLE);
         let p = self.players.get_mut(&id).filter(|p| p.old.is_none())?;
         if let Some(d) = p.down.or(p.fight.down_at()) {
             p.motion.down(d);
         }
-        let a = Around { class: craft_in(p.craft)[0], round: self.round, is_new: since(now, self.at) < NEW_MS, solid, holes: &holes, starts: self.mode >= 2 };
+        let a = Around { class: craft_in(p.craft)[0], round: self.round, is_new: since(now, self.at) < NEW_MS, solid, holes: &holes, starts: self.mode >= 2, homes };
         Some(ask(&mut p.motion, &a))
     }
 
@@ -219,7 +248,7 @@ impl Room {
         }
         p.told_faults = p.motion.counts;
         let list: Vec<String> = FAULTS.iter().zip(p.motion.counts).filter(|f| f.1 > 0).map(|(f, n)| format!("{f} {n}x")).collect();
-        eprintln!("check: {} pilot {id} {}: {}", ["RACING", "FREESTYLE", "KAMIKAZE", "DOGFIGHT"][mode as usize & 3], p.name, list.join(", "));
+        eprintln!("check: {} pilot {id} {}: {}", ["RACING", "FREESTYLE", "KAMIKAZE", "DOGFIGHT", "MINIGAMES", "FRONT"][mode as usize % 6], p.name, list.join(", "));
     }
 }
 

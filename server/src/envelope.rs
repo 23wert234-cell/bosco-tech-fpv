@@ -147,9 +147,14 @@ pub struct Around<'a> {
     pub holes: &'a dyn Fn(V3) -> bool,
     /// starting places are known
     pub starts: bool,
+    /// ... and these instead of the pad
+    pub homes: &'a [V3],
 }
 
 fn is_start(p: V3, a: &Around) -> bool {
+    if !a.homes.is_empty() {
+        return a.homes.iter().any(|h| dist(*h, p) < 12.0);
+    }
     a.solid.is_none_or(|m| (p[0] - m.pad[0]).hypot(p[2] - m.pad[2]) < START_R)
 }
 
@@ -376,7 +381,7 @@ mod tests {
     }
 
     fn go_at(m: &mut Motion, s: State, now: u32) -> Option<Fault> {
-        m.step(&s, now, &Around { class: 5, round: 1, is_new: true, solid: None, holes: &|_| false, starts: true })
+        m.step(&s, now, &Around { class: 5, round: 1, is_new: true, solid: None, holes: &|_| false, starts: true, homes: &[] })
     }
 
     #[test]

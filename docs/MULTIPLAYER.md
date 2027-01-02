@@ -47,6 +47,25 @@ scores belong to the pilot and run on. A crash only costs a moment.
 
 How they work and how to add a place: [docs/MINIGAMES.md](MINIGAMES.md).
 
+**Kamikaze online.** A round lasts 8 minutes: 3 points for a pilot, 1 for a vehicle or target bot.
+Then there are 12 s of results, and the map with the most votes, without craters. A ram
+counts for what you had on your screen, on a slow line too, and if two blow up into each other
+both get the points. For 3 s after leaving the starting place nobody can be caught. Every
+vehicle is at the same place for all players, also when it flees.
+
+**Kamikaze Front.** MULTIPLAYER > KAMIKAZE: FRONT, or SOLO > KAMIKAZE FRONT against bots;
+everybody against everybody is KAMIKAZE: CLASSIC. Two invented sides, BLUE (circle) and
+ORANGE (triangle), all crews are machines. Destroy the posts, jammers, carriers and trucks of the
+others to push the line towards them, within 9 minutes. Each attack costs a drone, trucks bring new
+ones. On the ground pick the next one with `1` `2`, the blast button, or the roll stick while the
+throttle is down: RADIO is fast, but its picture breaks up far out, behind hills and near jammers;
+FIBRE can't be jammed, but is slower, has 600 m and tears when it is pulled around too many corners.
+Nets and cages hold a blast, their backs are open. With REDUCED FLASHES on (OPTIONS) the static of a weak link neither flickers nor jumps, and no
+warning blinks.
+All rules: [FRONT.md](FRONT.md).
+
+![Kamikaze before, and the Front: under a net, next to a jammer, a supply truck, trenches, the end of a round](pr/front.jpg)
+
 **Loadout.** DRONE > DOGFIGHT LOADOUT (or the last row of SOLO > DOGFIGHT) keeps an
 aircraft of its own for Dogfight, KAMIKAZE LOADOUT another for Kamikaze. USE GARAGE DRONE, the
 default, flies the one from DRONE > GARAGE; with OWN DRONE the rows of the garage
@@ -105,6 +124,6 @@ cargo test --release make_server_maps -- --ignored
 The same port speaks plain TCP, WebSocket (`/ws`) and the HTTP calls of older
 games, see [docs/PROTOCOL.md](PROTOCOL.md). In the game
 `BOSCO_MP_HOST` (or `BOSCO_MP_HOST_RACING`, `_FREESTYLE`, `_KAMIKAZE`,
-`_DOGFIGHT`, `_MINIGAMES`) overrides the address and `BOSCO_MP=0..4` joins at start.
+`_DOGFIGHT`, `_MINIGAMES`) overrides the address and `BOSCO_MP=0..5` joins at start.
 `BOSCO_SOLO=3:HARD:ParisSeine` starts a fight against bots, with the name of an arena
 (`BOSCO_SOLO=5:HARD:TheCage`) a mini game.

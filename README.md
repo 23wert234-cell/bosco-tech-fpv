@@ -14,7 +14,8 @@ A game for Linux, written in Rust. It also runs in a browser, on phones too.
   Eiffel Tower, Petra and the Landwasser Viaduct ([all maps](docs/PLACES.md)).
 - **24 aircraft:** 19 multirotors from a 65 mm whoop to a 10" cinelifter, and five planes.
 - **Races** with medals, ghosts and a clock that starts at GO, and **freestyle** with points for tricks.
-- **Dogfight and Kamikaze,** online, and Dogfight against bots too.
+- **Dogfight and Kamikaze,** online or against bots. In Kamikaze Front two sides push a front line,
+  with jammers, nets, supply trucks and drones on radio or fibre.
 - **Five mini games:** ribbon cutting, drone ball, goat herding, drift chase and dirt bikes.
 - **A map editor.** Share your maps as a file or as a text for a chat.
 - **Real flight physics:** measured motor curves, a battery that sags, wind, prop wash and crashes.
@@ -77,6 +78,12 @@ Sizes, weights and measurements are in [DRONES.md](docs/DRONES.md).
 
 ![All aircraft](docs/drones/all.jpg)
 
+## Kamikaze Front
+
+![Kamikaze before, and the Front: under a net, next to a jammer, a supply truck, trenches, the end of a round](docs/pr/front.jpg)
+
+The rules are in [FRONT.md](docs/FRONT.md).
+
 ## Mini games
 
 ![The five mini games](docs/pr/minigames.jpg)
@@ -122,6 +129,7 @@ if it doesn't work: **[the server guide](docs/SERVER.md)**.
 | [How to play](docs/PLAYING.md) | controls, menus, settings, races, crashes, planes |
 | [Multiplayer](docs/MULTIPLAYER.md) | Dogfight, guns, bots |
 | [Host a server](docs/SERVER.md) | start, join, update, settings |
+| [Kamikaze Front](docs/FRONT.md) | rules and numbers |
 | [Mini games](docs/MINIGAMES.md) | rules, and how to add a place |
 | [Custom maps](docs/CUSTOM_MAPS.md) | the editor, keys, file format |
 | [Maps](docs/PLACES.md) | every map, its data and its sources |

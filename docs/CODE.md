@@ -54,6 +54,9 @@ Until the end of 2026 they began with `TRYP_`; the old names still work.
   them 14 m apart. Types are 0 to 8 in the order of the table above, 255 is
   RANDOM. `BOSCO_BOOM_SIZE=<0..3>` and `BOSCO_BOOM_PARTS=<0..3>` replace the
   size and particle settings. Their rows are `BOSCO_MENUSUB=12`.
+- `BOSCO_SOLO=FRONT:<bots>:<level>:<map>` starts a Front. `BOSCO_DEMO=1` (fibre) or `2` (radio) flies
+  it by itself, `BOSCO_CAM=front:<n>` looks at thing n, `BOSCO_RUSH=<n>` lets a round pass faster,
+  `BOSCO_SHOT_ON_FINISH=<file>` takes the page at its end.
 - `BOSCO_TAB=<n>`, `BOSCO_MENUSUB=<n>` — the tab and the page the menu begins
   with. Tabs have the numbers they always had: 0 HOME, 1 SOLO, 2 MULTIPLAYER,
   3 CREATE, 4 OPTIONS, and 5 is DRONE. The pages are in `src/pages.rs`.

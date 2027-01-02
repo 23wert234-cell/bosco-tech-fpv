@@ -96,6 +96,8 @@ impl Gun {
 
 /// what a client can do, told in HELLO: fly the server's bots in Dogfight
 pub const CAN_HOST: u8 = 1;
+/// ... and draw the vehicles of Kamikaze where the server says they flee to
+pub const SEES_FLIGHTS: u8 = 2;
 /// levels of a bot, and for the settings a mixture of them
 pub const LEVELS: [&str; 5] = ["EASY", "MEDIUM", "HARD", "ACE", "MIXED"];
 pub const MIXED: u8 = 4;
@@ -116,13 +118,29 @@ pub const P_RESULTS: u8 = 3;
 /// The room of the MINI GAMES: one of them at a time, for as long as its
 /// pilots like it. What they are is in room/mini/.
 pub const MINI: u8 = 4;
+/// Two sides and a line between them, see room/front/.
+pub const FRONT: u8 = 5;
 /// modes there are, 0..
-pub const MODES: u8 = 5;
+pub const MODES: u8 = 6;
 /// `S2C::Event`: a ribbon was cut (`who` cut `whom`), a goal (`who` shot it,
 /// `whom` passed), a goat is home (`n`: whose)
 pub const E_CUT: u8 = 0;
 pub const E_GOAL: u8 = 1;
 pub const E_GOAT: u8 = 2;
+/// ... and in a FRONT: thing `whom` of kind `n` was destroyed by `who`, got
+/// where it was going (`who`: its side), or was marked
+pub const E_BROKEN: u8 = 3;
+pub const E_ARRIVED: u8 = 4;
+pub const E_MARKED: u8 = 5;
+
+/// `S2C::Blasted`: it counted; or it only made a hole: the round was over, the
+/// pilot can't have been there, or the server thought it was somewhere else
+pub const B_COUNTED: u8 = 0;
+pub const B_ROUND_OVER: u8 = 1;
+pub const B_NOT_COUNTED: u8 = 2;
+pub const B_NOT_THERE: u8 = 3;
+/// FRONT: a net or a cage held it, and is open now
+pub const B_HELD: u8 = 4;
 
 /// class, the nine DroneBuild indices in struct order, camera tilt index
 pub type Craft = [u8; 11];
@@ -246,6 +264,8 @@ pub enum C2S {
     /// flew through a ribbon: when, whose, the clock of the pose it hung
     /// behind, and where
     Cut { t: u32, victim: u16, seen: u32, at: [f32; 3] },
+    /// FRONT: at the starting place, and wants this drone
+    Launch(u8),
     /// STATE, FIRE, TOUCH or CUT of a bot this client flies for the server
     Bot(u16, Box<C2S>),
 }
@@ -285,6 +305,43 @@ pub enum S2C {
     Ball(BallMsg),
     Goats { t: u32, list: Vec<GoatMsg> },
     Event { what: u8, who: u16, whom: u16, at: [f32; 3], n: u16 },
+    /// Kamikaze: the targets that are gone just now, and since how many ms
+    Targets(Vec<(u8, u16)>),
+    /// what the own blast did, see `B_COUNTED`
+    Blasted { mask: u32, pilots: u8, why: u8 },
+    /// the targets that are off their rounds: metres ahead (dm), how fast that
+    /// grows (cm/s), aside (dm), turned round (255: all the way)
+    Flights { t: u32, list: Vec<(u8, (i16, i16, i8, u8))> },
+    Layout(Layout),
+    /// FRONT, to one side: number, bits (`T_ALIVE`), dm along its way, dm/s, and
+    /// whom a gun aims at
+    Things { t: u32, list: Vec<(u8, u8, u16, i8, u16)> },
+    /// the line in dm from the middle, > 0 is good for BLUE; drones in supply,
+    /// metres each has pushed, and who won: 1 BLUE, 2 ORANGE, 3 nobody
+    Front { line: i16, supply: [u8; 2], pushed: [u16; 2], won: u8 },
+    /// `id` has this drone now, or (only to itself) why not yet
+    Go { id: u16, kind: u8, why: u8 },
+    /// link and jamming in %, m of fibre left, corners it hangs on, health
+    Link { link: u8, jam: u8, fibre: u16, corners: u8, hp: u8 },
+    /// the end of a drone: by whom (0: nobody) and how
+    Down { id: u16, by: u16, why: u8 },
+}
+
+/// dm from the middle of the field
+pub type Spot2 = [i16; 2];
+
+/// The field of a FRONT.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Layout {
+    pub epoch: u8,
+    pub mid: [f32; 2],
+    /// looks from BLUE's end to ORANGE's
+    pub yaw: f32,
+    /// kind, side, place, yaw * 10000
+    pub things: Vec<(u8, u8, Spot2, u16)>,
+    /// points, and where nets hang over it, dm along it
+    pub ways: Vec<(Vec<Spot2>, Vec<u16>)>,
+    pub starts: [Vec<Spot2>; 2],
 }
 
 /// Visible text only: no control or invisible formatting characters, single
@@ -344,6 +401,13 @@ impl W {
             n -= 1;
         }
         self.u8(n as u8).raw(&s.as_bytes()[..n])
+    }
+    fn spots(&mut self, l: &[Spot2]) -> &mut Self {
+        self.u8(l.len().min(255) as u8);
+        for p in l.iter().take(255) {
+            self.u16(p[0] as u16).u16(p[1] as u16);
+        }
+        self
     }
     fn state(&mut self, s: &State) -> &mut Self {
         self.u32(s.t).u8(s.epoch).u8(s.flags).u8(s.jump).u8(s.gate).vec3(&s.pos);
@@ -414,6 +478,10 @@ impl<'a> R<'a> {
         let n = self.u8()? as usize;
         Some(std::str::from_utf8(self.raw(n)?).ok()?.to_string())
     }
+    fn spots(&mut self) -> Option<Vec<Spot2>> {
+        let n = self.u8()?;
+        (0..n).map(|_| Some([self.u16()? as i16, self.u16()? as i16])).collect()
+    }
     fn state(&mut self) -> Option<State> {
         let mut s = State { t: self.u32()?, epoch: self.u8()?, flags: self.u8()?, jump: self.u8()?, gate: self.u8()?, ..Default::default() };
         s.pos = self.vec3()?;
@@ -454,6 +522,7 @@ impl C2S {
             C2S::Fire(s) => w.u8(9).u32(s.t).vec3(&s.from).vec3(&s.to).u16(s.victim).u32(s.seen).u8(s.pellets),
             C2S::Touch(t) => w.u8(11).u8(t.n).u32(t.t).vec3(&t.pos).vec3(&t.vel).vec3(&t.ball),
             C2S::Cut { t, victim, seen, at } => w.u8(12).u32(*t).u16(*victim).u32(*seen).vec3(at),
+            C2S::Launch(kind) => w.u8(13).u8(*kind),
             C2S::Bot(id, m) => w.u8(10).u16(*id).raw(&m.encode()),
         };
         w.0
@@ -490,6 +559,7 @@ impl C2S {
             }
             11 => C2S::Touch(Touch { n: r.u8()?, t: r.u32()?, pos: r.vec3()?, vel: r.vec3()?, ball: r.vec3()? }),
             12 => C2S::Cut { t: r.u32()?, victim: r.u16()?, seen: r.u32()?, at: r.vec3()? },
+            13 => C2S::Launch(r.u8()?),
             _ => return None,
         })
     }
@@ -603,6 +673,51 @@ impl S2C {
             S2C::Event { what, who, whom, at, n } => {
                 w.u8(0x98).u8(*what).u16(*who).u16(*whom).vec3(at).u16(*n);
             }
+            S2C::Targets(list) => {
+                w.u8(0x99).u8(list.len() as u8);
+                for (i, ms) in list.iter().take(255) {
+                    w.u8(*i).u16(*ms);
+                }
+            }
+            S2C::Blasted { mask, pilots, why } => {
+                w.u8(0x9a).u32(*mask).u8(*pilots).u8(*why);
+            }
+            S2C::Flights { t, list } => {
+                w.u8(0x9b).u32(*t).u8(list.len() as u8);
+                for (i, (ahead, boost, side, turn)) in list.iter().take(255) {
+                    w.u8(*i).u16(*ahead as u16).u16(*boost as u16).u8(*side as u8).u8(*turn);
+                }
+            }
+            S2C::Layout(l) => {
+                w.u8(0x9c).u8(l.epoch).u32(l.mid[0].to_bits()).u32(l.mid[1].to_bits()).u32(l.yaw.to_bits()).u8(l.things.len() as u8);
+                for (kind, side, at, yaw) in l.things.iter().take(255) {
+                    w.u8(*kind).u8(*side).u16(at[0] as u16).u16(at[1] as u16).u16(*yaw);
+                }
+                w.u8(l.ways.len() as u8);
+                for (pts, nets) in l.ways.iter().take(255) {
+                    w.spots(pts).u8(nets.len() as u8);
+                    nets.iter().take(255).for_each(|n| _ = w.u16(*n));
+                }
+                w.spots(&l.starts[0]).spots(&l.starts[1]);
+            }
+            S2C::Things { t, list } => {
+                w.u8(0x9d).u32(*t).u8(list.len() as u8);
+                for (i, bits, s, v, aim) in list.iter().take(255) {
+                    w.u8(*i).u8(*bits).u16(*s).u8(*v as u8).u16(*aim);
+                }
+            }
+            S2C::Front { line, supply, pushed, won } => {
+                w.u8(0x9e).u16(*line as u16).raw(supply).u16(pushed[0]).u16(pushed[1]).u8(*won);
+            }
+            S2C::Go { id, kind, why } => {
+                w.u8(0x9f).u16(*id).u8(*kind).u8(*why);
+            }
+            S2C::Link { link, jam, fibre, corners, hp } => {
+                w.u8(0xa0).u8(*link).u8(*jam).u16(*fibre).u8(*corners).u8(*hp);
+            }
+            S2C::Down { id, by, why } => {
+                w.u8(0xa1).u16(*id).u16(*by).u8(*why);
+            }
         }
         w.0
     }
@@ -681,6 +796,41 @@ impl S2C {
                 S2C::Goats { t, list: (0..n).map(|_| one(&mut r)).collect::<Option<_>>()? }
             }
             0x98 => S2C::Event { what: r.u8()?, who: r.u16()?, whom: r.u16()?, at: r.vec3()?, n: r.u16()? },
+            0x99 => {
+                let n = r.u8()?;
+                S2C::Targets((0..n).map(|_| Some((r.u8()?, r.u16()?))).collect::<Option<_>>()?)
+            }
+            0x9a => S2C::Blasted { mask: r.u32()?, pilots: r.u8()?, why: r.u8()? },
+            0x9b => {
+                let (t, n) = (r.u32()?, r.u8()?);
+                let one = |r: &mut R| Some((r.u8()?, (r.u16()? as i16, r.u16()? as i16, r.u8()? as i8, r.u8()?)));
+                S2C::Flights { t, list: (0..n).map(|_| one(&mut r)).collect::<Option<_>>()? }
+            }
+            0x9c => {
+                let mut l = Layout { epoch: r.u8()?, ..Default::default() };
+                let v = [r.u32()?, r.u32()?, r.u32()?].map(f32::from_bits);
+                if v.iter().any(|v| !(v.abs() < 50_000.0)) {
+                    return None;
+                }
+                (l.mid, l.yaw) = ([v[0], v[1]], v[2]);
+                let n = r.u8()?;
+                l.things = (0..n).map(|_| Some((r.u8()?, r.u8()?, [r.u16()? as i16, r.u16()? as i16], r.u16()?))).collect::<Option<_>>()?;
+                for _ in 0..r.u8()? {
+                    let pts = r.spots()?;
+                    let n = r.u8()?;
+                    l.ways.push((pts, (0..n).map(|_| r.u16()).collect::<Option<_>>()?));
+                }
+                l.starts = [r.spots()?, r.spots()?];
+                S2C::Layout(l)
+            }
+            0x9d => {
+                let (t, n) = (r.u32()?, r.u8()?);
+                S2C::Things { t, list: (0..n).map(|_| Some((r.u8()?, r.u8()?, r.u16()?, r.u8()? as i8, r.u16()?))).collect::<Option<_>>()? }
+            }
+            0x9e => S2C::Front { line: r.u16()? as i16, supply: [r.u8()?, r.u8()?], pushed: [r.u16()?, r.u16()?], won: r.u8()? },
+            0x9f => S2C::Go { id: r.u16()?, kind: r.u8()?, why: r.u8()? },
+            0xa0 => S2C::Link { link: r.u8()?, jam: r.u8()?, fibre: r.u16()?, corners: r.u8()?, hp: r.u8()? },
+            0xa1 => S2C::Down { id: r.u16()?, by: r.u16()?, why: r.u8()? },
             _ => return None,
         })
     }
@@ -720,6 +870,7 @@ mod tests {
             C2S::Bot(61_441, Box::new(C2S::Fire(Shot { t: 5, from: [1.0; 3], to: [2.0; 3], victim: 7, seen: 4, pellets: 6 }))),
             C2S::Touch(Touch { n: 250, t: 5, pos: [1.0; 3], vel: [2.0; 3], ball: [3.0; 3] }),
             C2S::Cut { t: 5, victim: 7, seen: 4, at: [1.0; 3] },
+            C2S::Launch(3),
         ]
     }
 
@@ -757,6 +908,18 @@ mod tests {
             S2C::Ball(BallMsg { t: 9, serve: 3, pause: 1, goals: [70_000, 2], pos: [1.0; 3], vel: [2.0; 3], spin: [3.0; 3], acks: vec![(7, 250)] }),
             S2C::Goats { t: 9, list: vec![GoatMsg { x: -9000, z: 9000, yaw: 200, state: 1 }] },
             S2C::Event { what: E_GOAL, who: 1, whom: 2, at: [1.0; 3], n: 1 },
+            S2C::Targets(vec![(3, 900), (29, 65_535)]),
+            S2C::Blasted { mask: 1 << 29 | 1, pilots: 2, why: B_NOT_COUNTED },
+            S2C::Flights { t: 9, list: vec![(3, (-3000, 6400, -90, 255))] },
+            S2C::Layout(Layout {
+                epoch: 3, mid: [-5.0, 90.0], yaw: 1.5, things: vec![(2, 1, [-900, 1200], 31_000)], ways: vec![(vec![[1, -2], [3, 4]], vec![320]), (vec![], vec![])],
+                starts: [vec![[7, 8]], vec![]],
+            }),
+            S2C::Things { t: 9, list: vec![(27, 65, 3000, -90, 61_441)] },
+            S2C::Front { line: -1000, supply: [30, 0], pushed: [90, 7], won: 2 },
+            S2C::Go { id: 7, kind: 3, why: 2 },
+            S2C::Link { link: 90, jam: 12, fibre: 600, corners: 5, hp: 80 },
+            S2C::Down { id: 7, by: 0xe001, why: 4 },
         ]
     }
 

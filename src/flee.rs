@@ -1,49 +1,9 @@
-//! Kamikaze: vehicles that notice an aircraft try to get away from it. Their
-//! round is a function of the server's clock; this only moves them ahead of or
-//! behind their place on it, and to the side, and lets them return later.
+//! Kamikaze: vehicles that flee. The server tells how far each is off its
+//! round, see server/src/room/flee.rs; on an older server every game works it
+//! out by itself from the aircraft it sees.
 use super::*;
+pub use crate::local::room::flee::{Flight, Round};
 use crate::net::{proto::*, NetClient};
-
-/// metres from which a driver looks up
-const SEES: f32 = 75.0;
-/// ... and turns round for one that comes from ahead
-const TURNS: f32 = 48.0;
-const ACCEL: f32 = 24.0;
-const BRAKE: f32 = 42.0;
-const REACTION: f32 = 0.35;
-/// goes on after the aircraft is out of sight
-const FEAR: f32 = 1.6;
-const MAX_SIDE: f32 = 9.0;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Flight {
-    /// metres ahead of its place on the round, and how fast that changes
-    ahead: f32,
-    boost: f32,
-    /// metres out of its lane
-    side: f32,
-    /// 0 forwards, 1 turned round
-    turn: f32,
-    alarm: f32,
-    fear: f32,
-    back: bool,
-}
-
-/// How much faster it can go than on its round.
-fn spurt(kind: TargetKind) -> f32 {
-    match kind {
-        TargetKind::Moto => 0.35,
-        TargetKind::Car | TargetKind::Suv => 0.5,
-        _ => 0.4,
-    }
-}
-
-impl Flight {
-    /// Phase and radius on the round, and the extra turn of its nose.
-    pub fn place(&self, r: f32) -> (f32, f32, f32) {
-        (self.ahead / r, self.side, self.turn * std::f32::consts::PI)
-    }
-}
 
 /// Aircraft that a driver would run from.
 pub fn threats(mp: &NetClient, d: &Drone) -> Vec<Vec3> {
@@ -52,62 +12,50 @@ pub fn threats(mp: &NetClient, d: &Drone) -> Vec<Vec3> {
     peers.chain((d.armed && !d.on_pad && d.crash_t <= 0.0).then_some(d.pos)).collect()
 }
 
+/// For the server's table and rules.
+pub fn round_of(t: &KamiTarget) -> Round {
+    Round { kind: t.kind as u8, center: [t.center.x, t.center.z], r: [t.rx, t.rz], speed: t.speed, phase: t.phase, dir: t.dir }
+}
+
+/// Without a server that knows them.
 pub fn step(targets: &mut [KamiTarget], threats: &[Vec3], now: f32, dt: f32) {
     for t in targets.iter_mut().filter(|t| t.kind != TargetKind::Sentry) {
         if !t.alive {
             t.flight = Flight::default();
             continue;
         }
-        let f = &mut t.flight;
+        let r = round_of(t);
         // along its round, whichever way it is turned right now
-        let yaw = t.yaw - f.turn * std::f32::consts::PI;
-        let way = vec3(yaw.sin(), 0.0, yaw.cos());
-        let near = threats.iter().map(|p| (p.distance(t.pos), *p)).filter(|p| p.0 < SEES).min_by(|a, b| a.0.total_cmp(&b.0));
-        let mut side = 0.0;
-        if let Some((dist, at)) = near {
-            f.alarm += dt;
-            if f.alarm > REACTION {
-                f.fear = FEAR;
-                let to = at - t.pos;
-                // makes up its mind once, not again with every metre
-                if f.back == (to.dot(way) < -6.0) {
-                    f.back = to.dot(way) > 6.0 && dist < TURNS;
-                }
-                // out of the aircraft's line, in curves
-                let out = vec3(t.pos.x - t.center.x, 0.0, t.pos.z - t.center.z).normalize_or(Vec3::X);
-                let away = if to.dot(out) > 0.0 { -1.0 } else { 1.0 };
-                side = away * 4.0 + 5.0 * (now * 2.4 + t.rx).sin();
-            }
-        } else {
-            f.alarm = 0.0;
-        }
-        f.fear = (f.fear - dt).max(0.0);
-        let scared = f.fear > 0.0;
-        if !scared {
-            f.back = false;
-        }
-        let k = spurt(t.kind);
-        let want = match (scared, f.back) {
-            (true, false) => t.speed * k,
-            (true, true) => -t.speed * (1.6 + k),
-            // back to its place on the round
-            _ => (-f.ahead * 0.25).clamp(-0.35 * t.speed, 0.35 * t.speed),
-        };
-        f.boost += (want - f.boost).clamp(-BRAKE * dt, ACCEL * dt);
-        let r = ((t.rx + t.rz) * 0.5).max(8.0);
-        f.ahead += f.boost * dt;
-        // half way round, the shorter way back is on
-        let lap = r * std::f32::consts::TAU;
-        f.ahead -= lap * (f.ahead / lap).round();
-        f.side += (side.clamp(-MAX_SIDE, MAX_SIDE) - f.side).clamp(-8.0 * dt, 8.0 * dt);
-        let turned = if t.speed + f.boost < 0.0 { 1.0 } else { 0.0 };
-        f.turn += (turned - f.turn).clamp(-3.0 * dt, 3.0 * dt);
+        let yaw = t.yaw - t.flight.turn * std::f32::consts::PI;
+        let near = threats.iter().map(|p| *p - t.pos).min_by(|a, b| a.length_squared().total_cmp(&b.length_squared()));
+        t.flight.step(&r, near.map(Into::into), [t.pos.x - t.center.x, t.pos.z - t.center.z], [yaw.sin(), yaw.cos()], now, dt);
+    }
+}
+
+/// What the server told, `ago` seconds old: they go on like that, and a new
+/// message doesn't make them jump.
+pub fn follow(targets: &mut [KamiTarget], told: &[(u8, Flight)], ago: f32, dt: f32) {
+    for (i, t) in targets.iter_mut().enumerate() {
+        let f = told.iter().find(|f| f.0 as usize == i).map_or(Flight::default(), |f| f.1);
+        let want = f.ahead + f.boost * ago.min(0.4);
+        let lap = round_of(t).radius() * std::f32::consts::TAU;
+        let near = (10.0 * dt).min(1.0);
+        let is = &mut t.flight;
+        // (the shorter way round)
+        let mut off = want - is.ahead - is.boost * dt;
+        off -= lap * (off / lap).round();
+        // no long way there for one that was blown up or is new here
+        let ahead = if off.abs() > 25.0 || !t.alive { want } else { is.ahead + is.boost * dt + off * near };
+        (is.ahead, is.boost) = (ahead - lap * (ahead / lap).round(), f.boost);
+        is.side += (f.side - is.side) * near;
+        is.turn += (f.turn - is.turn) * near;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::local::maps;
 
     fn town() -> (Terrain, Vec<KamiTarget>) {
         set_active_map_bounds(-400.0, -400.0, 800.0, 800.0);
@@ -178,5 +126,53 @@ mod tests {
             step_kamikaze_targets(&mut b, &terr, 1.0 / 60.0);
         }
         assert!(a.iter().zip(&b).all(|(a, b)| a.pos == b.pos && a.yaw == b.yaw));
+    }
+
+    /// Two games, one of which comes later, with lines of 20 and 140 ms: a
+    /// vehicle that flees is in the same place in both.
+    #[test]
+    fn two_games_show_a_fleeing_vehicle_in_one_place() {
+        let map = "OldForge";
+        let (_, rounds) = maps::rounds(map).unwrap();
+        let (terr, mut first) = town();
+        for (t, r) in first.iter_mut().zip(rounds) {
+            (t.center, t.rx, t.rz, t.speed, t.phase, t.dir) = (vec3(r.center[0], 0.0, r.center[1]), r.r[0], r.r[1], r.speed, r.phase, r.dir);
+        }
+        let mut a = NetClient::solo_kamikaze(map);
+        let mut b = a.beside("B");
+        a.server_here().lag(20.0);
+        b.server_here().lag(140.0);
+        let (mut la, mut lb) = (first.clone(), first.clone());
+        let dt = 1.0 / 60.0;
+        let mut d = Drone::new();
+        let (mut off, mut n, mut worst, mut fled) = (0.0, 0, 0.0f32, 0.0f32);
+        for i in 0..60 * 90 {
+            a.poll(dt);
+            b.poll(dt);
+            if i == 60 {
+                a.loaded(map, &la);
+            }
+            if i == 60 * 30 {
+                b.loaded(map, &lb);
+            }
+            let t = i as f32 * dt;
+            let c = first[0].center;
+            let at = c + vec3((t * 0.35).cos() * 55.0, 9.0, (t * 0.5).sin() * 70.0);
+            (d.vel, d.pos, d.on_pad, d.armed) = ((at - d.pos) / dt, at, false, true);
+            a.send_state(&d, 0, 0, [0.0; 3]);
+            b.send_state(&Drone { pos: c + vec3(40.0, 15.0, 0.0), on_pad: false, armed: true, ..Drone::new() }, 0, 0, [0.0; 3]);
+            a.sync_targets(&mut la, &terr, &d, dt);
+            b.sync_targets(&mut lb, &terr, &d, dt);
+            if i < 60 * 31 {
+                continue;
+            }
+            for (x, y) in la.iter().zip(&lb).filter(|p| p.0.flight != Flight::default()) {
+                let d = x.pos.distance(y.pos);
+                (off, n, worst) = (off + d, n + 1, worst.max(d));
+                fled = fled.max(x.flight.ahead.abs());
+            }
+        }
+        println!("fleeing: {:.2} m apart, at worst {worst:.1} m; {fled:.0} m from their rounds", off / n as f32);
+        assert!(off / (n as f32) < 3.5 && fled > 20.0);
     }
 }

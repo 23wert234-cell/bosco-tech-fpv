@@ -52,10 +52,14 @@ pub fn name_shown(map: &str) -> &str {
 /// campus, and a place where many people suffered and died in the war.
 pub const PEACEFUL: &[&str] = &["CollegeCampus", "OderPowerhouse", "SantaMonica", "PalosVerdes"];
 
+/// A FRONT needs 300 m of land that is as good from both ends, and is fought
+/// in invented places only.
+const NO_FRONT: &[&str] = &["BlockWorld", "ParisSeine", "Petra", "Landwasser", "Etretat", "RudersdorfWorks"];
+
 /// Is this map offered in this mode (0 racing, 1 freestyle, 2 Kamikaze,
-/// 3 Dogfight)?
+/// 3 Dogfight, 5 Front)?
 pub fn allowed(map: &str, mode: u8) -> bool {
-    MAPS.contains(&map) && !(PEACEFUL.contains(&map) && matches!(mode, 2 | 3))
+    MAPS.contains(&map) && !(PEACEFUL.contains(&map) && matches!(mode, 2 | 3 | 5)) && !(mode == 5 && NO_FRONT.contains(&map))
 }
 
 pub fn needed_votes(online: usize) -> usize {

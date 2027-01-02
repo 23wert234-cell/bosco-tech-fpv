@@ -119,7 +119,7 @@ impl Loadouts {
     pub fn flown(&self, mode: Option<u8>) -> Place {
         match mode {
             Some(3) if self.dogfight.own => 1,
-            Some(2) if self.kamikaze.own => 2,
+            Some(2 | net::proto::FRONT) if self.kamikaze.own => 2,
             _ => 0,
         }
     }

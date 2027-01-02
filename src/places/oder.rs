@@ -431,7 +431,6 @@ fn pumps(b: &mut Build, ground: &impl Fn(f32, f32) -> f32) {
 }
 
 /// Walls and floors of the works, for the server.
-#[cfg(test)]
 pub fn boxes() -> Vec<(Vec3, Vec3)> {
     let (mut b, relief) = (Build::default(), relief());
     works(&mut b, |x, z| relief.at(x, z));

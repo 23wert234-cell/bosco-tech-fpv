@@ -1289,7 +1289,6 @@ pub const ROOFS: &[(f32, f32, f32, u8)] = &[
 ];
 
 /// Walls and floors too thin for the columns of the server's map.
-#[cfg(test)]
 pub fn boxes() -> Vec<(Vec3, Vec3)> {
     let (mut b, relief) = (Build::default(), Relief::load(PARIS));
     tower(&mut b, |x, z| ground_of(&relief, x, z));

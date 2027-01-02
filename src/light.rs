@@ -985,6 +985,11 @@ impl Bench {
         Bench { rt: only.unwrap_or(1), only: only.is_some(), t: 0.0, on: None, quiet: 0.0, frames: Vec::new(), meter: Meter::default(), lines: Vec::new(), card: card() }
     }
 
+    /// Not measuring yet.
+    pub fn warms(&self) -> bool {
+        self.on.is_none()
+    }
+
     /// Where the camera is and looks: along the gates, a little above them.
     pub fn camera(&self, gates: &[Vec3], pad: Vec3, ground: impl Fn(f32, f32) -> f32) -> (Vec3, Vec3) {
         let along = |s: f32| {

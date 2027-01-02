@@ -5,11 +5,11 @@
 pub mod arena;
 pub mod ball;
 mod film;
-mod geo;
+pub(crate) mod geo;
 pub mod herd;
 mod models;
 pub mod ribbon;
-mod sound;
+pub(crate) mod sound;
 pub use crate::local::room::mini as rules;
 use super::*;
 use crate::net::{proto::*, NetClient};

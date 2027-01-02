@@ -92,6 +92,7 @@ BOSCO_WEB_BIND=0.0.0.0:8090
 |---|---|
 | `MP_BOTS` | Dogfight: bots join until there are this many pilots, 0 (none, as set at first) to 8 |
 | `MP_MINI_BOTS` | the same for the mini games, 4 at first, 0 for none |
+| `MP_FRONT_BOTS` | Kamikaze Front: bots fill both sides up to so many pilots together, 12 at first, 0 for none |
 | `MP_BOT_LEVEL` | `EASY`, `MEDIUM`, `HARD`, `ACE` or `MIXED` (as set at first) |
 | `MP_CHECK` | `on` (as set at first): shots through walls and impossible movements don't count; `log`: they are only noted in the log; `off` |
 | `MP_MAX_PER_IP` | connections from one address to port 7777, 256 at first |
