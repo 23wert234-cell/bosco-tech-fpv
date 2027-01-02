@@ -53,7 +53,7 @@ counts for what you had on your screen, on a slow line too, and if two blow up i
 both get the points. For 3 s after leaving the starting place nobody can be caught. Every
 vehicle is at the same place for all players, also when it flees.
 
-**Kamikaze Front.** MULTIPLAYER > KAMIKAZE: FRONT, or SOLO > KAMIKAZE FRONT against bots;
+**Kamikaze Front.** KAMIKAZE: FRONT in the MULTIPLAYER tab, or SOLO > KAMIKAZE FRONT against bots;
 everybody against everybody is KAMIKAZE: CLASSIC. Two invented sides, BLUE (circle) and
 ORANGE (triangle), all crews are machines. Destroy the posts, jammers, carriers and trucks of the
 others to push the line towards them, within 9 minutes. Each attack costs a drone, trucks bring new
