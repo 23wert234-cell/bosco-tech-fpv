@@ -69,9 +69,10 @@ fn crater(g: &mut Geo, at: Vec3, r: f32, terr: &Terrain, rnd: &mut Rnd) {
     let n = 14;
     let wild: Vec<f32> = (0..n).map(|_| 0.85 + 0.3 * rnd.f()).collect();
     // radius, height over the ground, how bright
-    let rings = [(0.45, 0.045, 0.42), (0.78, 0.07, 0.62), (1.0, 0.27, 1.35), (1.28, 0.12, 1.1), (1.75, -0.06, 0.95)];
+    let rings = [(0.45, 0.15, 0.42), (0.78, 0.18, 0.62), (1.0, 0.36, 1.35), (1.28, 0.17, 1.1), (1.75, -0.08, 0.95)];
     let first = g.v.len() as u16;
-    g.vert(at + Vec3::Y * 0.04, Vec2::ZERO, mul(MUD, 0.35), Vec3::Y, 1.0);
+    // (the drawn ground lies a little over `height` between its corners)
+    g.vert(at + Vec3::Y * 0.15, Vec2::ZERO, mul(MUD, 0.35), Vec3::Y, 1.0);
     for (i, (k, up, c)) in rings.iter().enumerate() {
         for (j, w) in wild.iter().enumerate() {
             let (s, co) = (j as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
@@ -94,7 +95,7 @@ fn crater(g: &mut Geo, at: Vec3, r: f32, terr: &Terrain, rnd: &mut Rnd) {
 
 /// Two ruts where the vehicles drive, with mud between them here and there.
 fn ruts(g: &mut Geo, w: &Way, terr: &Terrain, rnd: &mut Rnd) {
-    let on = |p: Vec3| p.with_y(terr.height(p.x, p.z) + 0.05);
+    let on = |p: Vec3| p.with_y(terr.height(p.x, p.z) + 0.09);
     let mut s = 0.0;
     let mut was: Option<[Vec3; 6]> = None;
     while s < w.long {
@@ -104,8 +105,8 @@ fn ruts(g: &mut Geo, w: &Way, terr: &Terrain, rnd: &mut Rnd) {
         let wide = 0.24 + 0.14 * rnd.f();
         let now = [-1.15 - wide, -1.15 + wide, 1.15 - wide, 1.15 + wide, -0.75, 0.75].map(|x| on(c + side * x));
         if let Some(l) = was {
-            for (a, b, k) in [(0, 1, 0.62), (2, 3, 0.62), (4, 5, 1.05)] {
-                if k > 1.0 && rnd.f() < 0.55 || now[a].distance(l[a]) > 4.0 {
+            for (a, b, k) in [(0, 1, 0.95), (2, 3, 0.95), (4, 5, 1.45)] {
+                if k > 1.0 && rnd.f() < 0.8 || now[a].distance(l[a]) > 4.0 {
                     continue;
                 }
                 g.quad([l[a], l[b], now[b], now[a]], mul(MUD, k * (0.85 + 0.3 * rnd.f())), if k < 1.0 { 0.45 } else { 0.9 });

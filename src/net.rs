@@ -1786,7 +1786,7 @@ impl NetClient {
             if a <= 0.0 {
                 continue;
             }
-            let col = if pose.flags & F_CRASHED != 0 { Color::new(1.0, 0.45, 0.35, a) } else if let Some(c) = self.tint(id) { Color::new(c.r * 0.7 + 0.3, c.g * 0.7 + 0.3, c.b * 0.7 + 0.3, a) } else if self.level_of(id).is_some() { Color::new(1.0, 0.8, 0.45, a) } else { Color::new(0.55, 0.9, 1.0, a) };
+            let col = if pose.flags & F_CRASHED != 0 { Color::new(1.0, 0.45, 0.35, a) } else if let Some(c) = self.tint(id) { let k = if self.mode == proto::FRONT { 0.5 } else { 0.7 }; Color::new(c.r * k + 1.0 - k, c.g * k + 1.0 - k, c.b * k + 1.0 - k, a) } else if self.level_of(id).is_some() { Color::new(1.0, 0.8, 0.45, a) } else { Color::new(0.55, 0.9, 1.0, a) };
             let c = view * (pose.pos + Vec3::Y * 1.6).extend(1.0);
             let (x, y) = (c.x / c.w.abs().max(1e-4), -c.y / c.w.abs().max(1e-4));
             if c.w > 0.0 && x.abs() < 1.0 && y.abs() < 1.0 {

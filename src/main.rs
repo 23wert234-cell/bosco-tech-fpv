@@ -17236,6 +17236,8 @@ async fn main() {
                     }
                     None => (cam.position, cam.target),
                 }
+            } else if let Some(n) = v.strip_prefix("front:") {
+                n.parse().ok().and_then(|n| front.view(n)).unwrap_or((cam.position, cam.target))
             } else {
                 // several views parted by ';' take turns, 25 frames each;
                 // one that starts with '=' is in map coordinates
@@ -19048,7 +19050,7 @@ async fn main() {
                 } else {
                     scale::ui();
                     scale::set_list_top(if touch::sticks() { 134.0 } else { list_top(&osd_layout, sw, sh) });
-                    mp.draw_tags(cam.matrix(), cam.position, drone.pos, None);
+                    mp.draw_tags(cam.matrix(), cam.position, drone.pos, front_on.then(Vec::new).as_mut());
                 }
                 mp.draw_hud(gates.len());
                 scale::osd();
@@ -19066,6 +19068,7 @@ async fn main() {
                     mp.draw_results();
                     if front_on {
                         front.draw_results(mp);
+                        want_finish_shot |= finish_shot.is_some() && mp.moment().3 == net::proto::P_RESULTS && mp.vote.is_some() && frame % 20 == 0;
                     }
                     scale::osd();
                 }
@@ -19085,7 +19088,7 @@ async fn main() {
                 } else {
                     (format!("MP [{m_lbl}]: {}", mp.status), Color::new(1.0, 0.78, 0.25, 0.92))
                 };
-                hud_text(&txt, 16.0, 126.0, 16.0, col);
+                hud_text(&txt, 16.0, if front_on { sh * 0.155 + 55.0 } else { 126.0 }, 16.0, col);
                 if let Some(note) = mp.race_note(false).filter(|_| !drone.finished) {
                     let nw = measure_text(&note, None, 24, 1.0).width;
                     hud_text(&note, (sw - nw) * 0.5, sh * 0.17, 24.0, Color::new(0.55, 0.9, 1.0, 1.0));
@@ -19105,7 +19108,7 @@ async fn main() {
                 hud_text(
                     note,
                     (sw - nw) * 0.5,
-                    if games.site().is_some() { sh * 0.5 + 40.0 } else { sh * 0.34 },
+                    if games.site().is_some() { sh * 0.5 + 40.0 } else if front_on { sh * 0.43 } else { sh * 0.34 },
                     22.0,
                     Color::new(1.0, 0.45, 0.25, (mp_notice_t / 0.5).clamp(0.0, 1.0)),
                 );
@@ -19298,7 +19301,7 @@ async fn main() {
             hud_text(&txt, (screen_width() - tw) / 2.0, 108.0, 26.0, Color::new(1.0, 0.75, 0.2, 1.0));
         }
         // cracked props (issue #90): warning + repair prompt with progress
-        if drone.damaged && !menu {
+        if drone.damaged && !menu && !front_on {
             let red = Color::new(1.0, 0.45, 0.3, 1.0);
             let msg = if touch::on() {
                 "PROPS DAMAGED - LAND, THEN TAP REPAIR"
@@ -19477,7 +19480,7 @@ async fn main() {
             );
         }
         // issue #95: trick-name flash on completion
-        if trick_pop > 0.0 && !menu {
+        if trick_pop > 0.0 && !menu && !(front_on && drone.crash_t > 0.0) {
             let a = trick_pop.min(0.4) / 0.4;
             let w = measure_text(&trick_pop_txt, None, 30, 1.0).width;
             hud_text(

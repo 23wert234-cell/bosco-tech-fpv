@@ -724,6 +724,12 @@ impl FrontGame {
         })
     }
 
+    /// Dev hook BOSCO_CAM=front:<n>: what a picture of this thing is taken from.
+    pub fn view(&self, n: usize) -> Option<(Vec3, Vec3)> {
+        let t = self.things.get(n)?;
+        Some((t.at + Quat::from_rotation_y(t.yaw) * vec3(8.0, 4.5, -11.0), t.at + Vec3::Y))
+    }
+
     pub fn draw(&mut self, mp: &NetClient, eye: Vec3, sees: impl Fn(Vec3, f32) -> bool) {
         if self.field.is_some() {
             self.scene.draw(&self.things, self.time, eye, &sees);

@@ -20,7 +20,8 @@ const FOR: [&str; 4] = [
 ];
 
 fn lit(c: Color) -> Color {
-    Color::new(c.r * 0.7 + 0.3, c.g * 0.7 + 0.3, c.b * 0.7 + 0.3, 1.0)
+    // (bright enough to be read against the sky)
+    Color::new(c.r * 0.5 + 0.5, c.g * 0.55 + 0.45, c.b * 0.6 + 0.4, 1.0)
 }
 
 fn mid(t: &str, y: f32, size: f32, col: Color) {
