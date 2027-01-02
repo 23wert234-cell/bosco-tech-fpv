@@ -1011,7 +1011,7 @@ fn set_anisotropy(t: &Texture2D, amount: i32) {
 /// blew 2-4 m Megascans surfaces up 15-30x (pebbles read as boulders,
 /// cracks as canyons). Values are set from the physical size of what each
 /// texture shows: a 512 px repeat over T metres is 512/T texels per metre.
-/// See README round 24.
+/// See docs/HISTORY.md, round 24.
 fn ground_tile_m(world: &str) -> f32 {
     match world {
         // cobbles and river stones, ~10-20 cm across, 20-30 per repeat
