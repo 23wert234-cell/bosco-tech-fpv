@@ -937,12 +937,10 @@ struct Build {
     fine: Vec<[u32; 3]>,
     /// what is square and lies along the axes, corner to corner: thin walls
     /// for the server, see `solid_columns`
-    #[cfg(test)]
     boxes: Vec<(Vec3, Vec3)>,
 }
 
 impl Build {
-    #[cfg(test)]
     fn boxed(&mut self, o: Vec3, sides: [Vec3; 3]) {
         if sides.iter().all(|s| s.abs().max_element() > s.length() - 1e-3) {
             let e = o + sides[0] + sides[1] + sides[2];
@@ -1000,7 +998,6 @@ impl Build {
     /// Box whose top has other half axes than its foot.
     #[allow(clippy::too_many_arguments)]
     fn taper(&mut self, c: Vec3, u: Vec3, w: Vec3, u1: Vec3, w1: Vec3, h: f32, m: Mat, uv: Option<Vec2>) {
-        #[cfg(test)]
         if u == u1 && w == w1 {
             self.boxed(c - u - w, [u * 2.0, w * 2.0, Vec3::Y * h]);
         }
@@ -2392,7 +2389,6 @@ pub fn bloom(x: f32, z: f32) -> Option<[f32; 3]> {
 
 /// The wide grid for those who know no finer ground, such as the server: its
 /// corners are lowered until it is nowhere above the ground of the game.
-#[cfg(test)]
 pub fn grid_below() -> Option<Vec<f32>> {
     with(|p| {
         let near = p.plan.relief.near.as_deref()?;
@@ -4283,8 +4279,7 @@ impl Field {
     }
 }
 
-/// For the server's copy of the map (src/solid_maps.rs).
-#[cfg(test)]
+/// For the server's copy of the map (src/solid_make.rs).
 pub mod solid_columns {
     use super::*;
 

@@ -366,7 +366,7 @@ fn servers_take_every_landing() {
                         }
                         at += 1.0 / 30.0;
                         let s = net::state_of(&d, (now * 1000.0) as u32 + 1000, 1, 0, 0, [0.0; 3]);
-                        let a = Around { class: class as u8, round: 1, is_new: false, solid: None, holes: &holes, starts: true };
+                        let a = Around { class: class as u8, round: 1, is_new: false, solid: None, holes: &holes, starts: true, homes: &[] };
                         m.note(s);
                         let bad = m.step(&s, s.t, &a);
                         assert!(bad.is_none() && !m.is_held(s.t), "{on:?} class {class} at {hz}, {down} {fwd} m/s, {tilt} deg: {bad:?} after {now} s");

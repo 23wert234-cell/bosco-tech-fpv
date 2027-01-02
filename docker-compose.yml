@@ -16,6 +16,7 @@ services:
       - MP_BOTS=${MP_BOTS:-0}
       # pilots in the mini games room, bots included; 0: no bots
       - MP_MINI_BOTS=${MP_MINI_BOTS:-4}
+      - MP_FRONT_BOTS=${MP_FRONT_BOTS:-12}
       - MP_BOT_LEVEL=${MP_BOT_LEVEL:-MIXED}
     init: true
     read_only: true

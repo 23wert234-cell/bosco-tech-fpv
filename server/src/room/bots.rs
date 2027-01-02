@@ -99,6 +99,7 @@ impl World {
     #[allow(dead_code)]
     pub fn on_map(mut self, map: &str) -> World {
         self.rooms[2..].iter_mut().for_each(|r| r.vote.start_on(map));
+        self.rooms[2].herd_reset();
         self
     }
 }
@@ -185,6 +186,33 @@ impl Room {
             self.all(&m);
             self.bots.told = Some(m);
         }
+    }
+
+    /// A new one for a side of the FRONT.
+    pub(super) fn front_bot(&mut self, side: u8, now: u32) -> Option<u16> {
+        let m = self.front.made.wrapping_add(1) % 4000;
+        self.front.made = m;
+        let id = 0xf000 + m;
+        if self.players.contains_key(&id) {
+            return None;
+        }
+        let used = |n: &str| self.players.values().any(|p| p.name == n);
+        let name = (0..NAMES.len()).map(|i| format!("BOT {}", NAMES[(m as usize * 5 + i) % NAMES.len()])).find(|n| !used(n));
+        let name = self.unique_name(id, &name.unwrap_or_default());
+        let level = if self.front.level < MIXED {
+            self.front.level
+        } else {
+            // the same mixture on both sides
+            let has = |l: u8| self.players.values().filter(|p| p.front.side == side && p.bot == Some(l)).count();
+            [1, 2, 0, 3].into_iter().min_by_key(|l| has(*l)).unwrap_or(1)
+        };
+        // attack drones are quads
+        let quads: Vec<Craft> = CRAFTS.into_iter().filter(|c| c[0] < mini::arena::FIRST_PLANE).collect();
+        let mut p = Player { bot: Some(level), ..Player::new(0, name, quads[m as usize % quads.len()], Arc::new(Out::nobody()), now) };
+        p.front.side = side;
+        self.players.insert(id, p);
+        self.tell_player(id);
+        Some(id)
     }
 
     fn add_bot(&mut self, now: u32) {

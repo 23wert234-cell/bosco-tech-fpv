@@ -96,6 +96,22 @@ impl Fight {
         self.down.map(|d| d.0)
     }
 
+    /// Notes a pose for `at`.
+    pub(super) fn keep(&mut self, s: State) {
+        if self.trail.back().is_some_and(|l| l.jump != s.jump) {
+            self.trail.clear();
+        }
+        self.trail.push_back(s);
+        while self.trail.len() > 90 || since(s.t, self.trail[0].t) > LAG_MS + 300 {
+            self.trail.pop_front();
+        }
+    }
+
+    /// The last poses, newest first.
+    pub(super) fn back(&self) -> impl Iterator<Item = &State> {
+        self.trail.iter().rev()
+    }
+
     /// Where it was at `t`; a little beyond the last pose straight on.
     pub(super) fn at(&self, t: u32) -> Option<[f32; 3]> {
         let i = self.trail.iter().rposition(|s| since(t, s.t) >= 0);
@@ -137,13 +153,7 @@ impl Room {
         if f.trail.is_empty() {
             f.spawn(now);
         }
-        if f.trail.back().is_some_and(|l| l.jump != s.jump) {
-            f.trail.clear();
-        }
-        f.trail.push_back(s);
-        while f.trail.len() > 90 || since(s.t, f.trail[0].t) > LAG_MS + 300 {
-            f.trail.pop_front();
-        }
+        f.keep(s);
         if s.flags & F_ON_PAD == 0 && f.took_off.is_none() {
             f.took_off = Some(now);
         }

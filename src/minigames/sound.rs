@@ -23,7 +23,7 @@ pub struct Sounds {
 
 const SR: f32 = 22_050.0;
 
-fn wav(dur: f32, mut f: impl FnMut(f32) -> f32) -> Vec<u8> {
+pub fn wav(dur: f32, mut f: impl FnMut(f32) -> f32) -> Vec<u8> {
     let n = (SR * dur) as u32;
     let mut wav = b"RIFF".to_vec();
     wav.extend((36 + n * 2).to_le_bytes());
@@ -35,7 +35,7 @@ fn wav(dur: f32, mut f: impl FnMut(f32) -> f32) -> Vec<u8> {
     wav
 }
 
-fn noise(rng: &mut u32) -> f32 {
+pub fn noise(rng: &mut u32) -> f32 {
     *rng ^= *rng << 13;
     *rng ^= *rng >> 17;
     *rng ^= *rng << 5;

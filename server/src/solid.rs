@@ -180,8 +180,7 @@ impl Rice {
         Some((u >> 1) as i32 ^ -((u & 1) as i32))
     }
 
-    /// The other way round, for `src/solid_maps.rs`.
-    #[cfg(test)]
+    /// The other way round, for the game's `src/solid_make.rs`.
     #[allow(dead_code)]
     pub fn write(&mut self, v: i32, bit: &mut dyn FnMut(u32)) {
         let u = (v << 1 ^ v >> 31) as u32;
@@ -555,6 +554,28 @@ impl Solid {
         }
         // the game, too, looks at the ground every metre from the muzzle on
         self.ground.side > 0 && (1..=len as usize).any(|k| self.below(add(a, d, k as f32)) > SHOT_LOW)
+    }
+
+    /// How high the open ground is; None where it is made of columns.
+    pub fn ground(&self, x: f32, z: f32) -> Option<f32> {
+        (self.ground.side > 0).then(|| self.ground.at(x, z))
+    }
+
+    /// The open ground or the top of the columns there, nothing else.
+    pub fn floor(&self, x: f32, z: f32) -> Option<f32> {
+        let top = self.columns.at((x - self.columns.ox).floor() as i32, (z - self.columns.oz).floor() as i32).last().map(|r| r.1 as f32);
+        let low = (self.ground.side > 0 && self.has_ground(x, z)).then(|| self.ground.at(x, z));
+        top.into_iter().chain(low).reduce(f32::max)
+    }
+
+    pub fn is_wet(&self, p: V3) -> bool {
+        self.each(p, [1.0, 0.0, 0.0], 0.01, |i| self.blocks.get(i).is_some_and(|b| b.kind == WATER && p[0] > b.lo[0] && p[0] < b.hi[0] && p[2] > b.lo[2] && p[2] < b.hi[2] && p[1] < b.hi[1] + 0.3))
+    }
+
+    /// A wall, a rock, the ground or a large tree is between the two.
+    pub fn stops_line(&self, a: V3, b: V3) -> bool {
+        let Some((d, len)) = Self::way(a, b) else { return false };
+        self.stops_craft(a, b) || self.each(a, d, len, |i| i.checked_sub(self.blocks.len()).is_some_and(|i| self.posts[i].stops(a, d, len)))
     }
 
     /// The rocks of real places are meshes in the game, and now and then an

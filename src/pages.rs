@@ -33,6 +33,8 @@ pub const DOGFIGHT: usize = 15;
 pub const CAMERA: usize = minigames::MENU + 1;
 pub const FLIGHT: usize = minigames::MENU + 2;
 pub const CLIPS: usize = minigames::MENU + 3;
+/// SOLO > KAMIKAZE FRONT
+pub const FRONT: usize = minigames::MENU + 4;
 
 /// The groups of OPTIONS.
 pub fn options(sub: usize) -> bool {
@@ -66,13 +68,15 @@ const ENTRIES: [&[Entry]; 6] = [
         entry("RANKED", 0, "Race against your own best run on this course. It flies along as a ghost."),
         entry("GHOSTS", GHOSTS, "Your best runs. Pick one to race against it."),
         entry("DOGFIGHT", DOGFIGHT, "Guns against bots, offline."),
+        entry("KAMIKAZE FRONT", FRONT, "Two sides and a line between them: push it with FPV drones, with and against bots."),
         entry("MINI GAMES", minigames::MENU, "Ribbons, ball, goats, drifting cars and motocross, against bots."),
         entry("CUSTOM GAMES", shelf::MAPS, "Fly on maps that you or others have made."),
     ],
     &[
         entry("RACING SERVER", 0, "Races against other pilots. Everybody starts at the same moment."),
         entry("FREESTYLE SERVER", 0, "Fly freely together with other pilots."),
-        entry("KAMIKAZE SERVER", 0, "Blow up vehicles, and each other."),
+        entry("KAMIKAZE: FRONT", 0, "Two sides and a line between them: jammers, fibre, nets, convoys."),
+        entry("KAMIKAZE: CLASSIC", 0, "Everybody against everybody: blow up vehicles, and each other."),
         entry("DOGFIGHT SERVER", 0, "Guns against other pilots and bots."),
         entry("MINI GAMES SERVER", 0, "The mini games with other pilots."),
         entry("LEAVE SERVER", 0, "Ends the connection. You go on flying alone."),
@@ -105,6 +109,18 @@ const ENTRIES: [&[Entry]; 6] = [
 pub fn entries(tab: usize, connected: bool) -> Vec<&'static Entry> {
     let web = cfg!(target_arch = "wasm32");
     ENTRIES[tab].iter().filter(|e| !(web && matches!(e.name, "UPDATE" | "QUIT")) && (connected || e.name != "LEAVE SERVER")).collect()
+}
+
+/// The game a server entry of MULTIPLAYER is for.
+pub fn mode_of(name: &str) -> u8 {
+    match name {
+        "FREESTYLE SERVER" => 1,
+        "KAMIKAZE: CLASSIC" => 2,
+        "DOGFIGHT SERVER" => 3,
+        "MINI GAMES SERVER" => net::proto::MINI,
+        "KAMIKAZE: FRONT" => net::proto::FRONT,
+        _ => 0,
+    }
 }
 
 /// The row of an entry.
@@ -146,7 +162,7 @@ pub fn hook(tab: usize, sub: usize) -> (usize, usize) {
         s if options(s) || matches!(s, KEYS | BUTTONS | OSD) => (OPTIONS, s),
         NEWS | update_page::MENU => (HOME, sub),
         TRACK => (CREATE, TRACK),
-        MAPS | COURSES | GHOSTS | DOGFIGHT => (SOLO, sub),
+        MAPS | COURSES | GHOSTS | DOGFIGHT | FRONT => (SOLO, sub),
         s if s <= CLIPS => (tab, s),
         _ => (tab, 0),
     }
@@ -294,7 +310,7 @@ const PAGES: [(usize, &[Row]); 9] = [
         row(Set::Sticks, "", "STICKS", "shows how your sticks are moved."),
         row(Set::Minimap, "", "MINIMAP", "a small map with you, the gates and the others."),
         row(Set::Colourblind, "EASIER TO SEE", "COLOURBLIND", "gates in orange, white and black instead of green and red."),
-        row(Set::ReducedFlashes, "", "REDUCED FLASHES", "softer flashes of explosions and hits."),
+        row(Set::ReducedFlashes, "", "REDUCED FLASHES", "softer explosions and hits; in KAMIKAZE FRONT a weak link has no flicker."),
     ]),
     (FLIGHT, &[
         row(Set::Place, "START (FREESTYLE, TRAINING, CUSTOM MAPS)", "PLACE TO START", "pick on the map where your flights begin. Races start at the pad."),
@@ -710,7 +726,7 @@ pub fn here() -> Lay {
 /// Pages with something beside their rows.
 pub fn beside(tab: usize, page: usize) -> bool {
     match page {
-        MAPS | COURSES | WORLD | DOGFIGHT => true,
+        MAPS | COURSES | WORLD | DOGFIGHT | FRONT => true,
         p if p == minigames::MENU => tab != CREATE,
         p => loadout::turntable(p) || shelf::is_page(p),
     }
@@ -1016,7 +1032,7 @@ mod tests {
     #[test]
     fn every_page_has_a_number_of_its_own() {
         let mut all = vec![
-            0, MAPS, COURSES, NEWS, GHOSTS, TRACK, KEYS, PICTURE, SOUND, CONTROLS, GARAGE, SCREEN, WORLD, BUTTONS, OSD, DOGFIGHT, CAMERA, FLIGHT, CLIPS,
+            0, MAPS, COURSES, NEWS, GHOSTS, TRACK, KEYS, PICTURE, SOUND, CONTROLS, GARAGE, SCREEN, WORLD, BUTTONS, OSD, DOGFIGHT, CAMERA, FLIGHT, CLIPS, FRONT,
             loadout::MENU, loadout::DOGFIGHT, loadout::KAMIKAZE, boom::MENU, update_page::MENU, shelf::MAPS, shelf::GAME, shelf::ARRIVED, shelf::DELETE, minigames::MENU,
         ];
         let n = all.len();

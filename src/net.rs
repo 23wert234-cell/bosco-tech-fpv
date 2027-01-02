@@ -28,13 +28,20 @@ const AMBER: Color = Color::new(1.0, 0.78, 0.25, 1.0);
 const BOT: Color = Color::new(1.0, 0.84, 0.55, 0.88);
 const GREY: Color = Color::new(0.65, 0.72, 0.80, 1.0);
 
+/// In addresses. FRONT is at home on the Kamikaze server: a proxy that parts
+/// the modes by it needs to know nothing new.
 pub fn mode_name(mode: u8) -> &'static str {
-    ["RACING", "FREESTYLE", "KAMIKAZE", "DOGFIGHT", "MINIGAMES"][mode.min(MINI) as usize]
+    ["RACING", "FREESTYLE", "KAMIKAZE", "DOGFIGHT", "MINIGAMES", "KAMIKAZE"][mode.min(FRONT) as usize]
 }
 
 /// The same for the screen.
 pub fn mode_label(mode: u8) -> &'static str {
-    if mode == MINI { "MINI GAMES" } else { mode_name(mode) }
+    match mode {
+        MINI => "MINI GAMES",
+        2 => "KAMIKAZE CLASSIC",
+        FRONT => "KAMIKAZE FRONT",
+        _ => mode_name(mode),
+    }
 }
 
 /// Address to connect to and `Host` header: a scheme and path are dropped,
@@ -89,6 +96,11 @@ pub struct Profile {
     /// SOLO > MINI GAMES: the arena; an empty one is the first one
     #[serde(default)]
     pub mini: String,
+    /// SOLO > KAMIKAZE FRONT
+    #[serde(default = "eleven")]
+    pub front_bots: usize,
+    #[serde(default)]
+    pub front: String,
     /// aircraft for Dogfight and Kamikaze, and the guns
     #[serde(default)]
     pub loadouts: crate::loadout::Loadouts,
@@ -97,12 +109,16 @@ pub struct Profile {
 fn three() -> usize {
     3
 }
+fn eleven() -> usize {
+    11
+}
 
 impl Profile {
     pub fn load() -> Profile {
-        let new = Profile { name: String::new(), host: String::new(), bots: 3, level: 0, map: String::new(), mini: String::new(), loadouts: Default::default() };
+        let new = Profile { name: String::new(), host: String::new(), bots: 3, level: 0, map: String::new(), mini: String::new(), front_bots: 11, front: String::new(), loadouts: Default::default() };
         let mut p = crate::saves::settings("multiplayer.json", &new, |_| ()).unwrap_or(new);
         (p.bots, p.level) = (p.bots.clamp(1, 7), p.level.min(MIXED));
+        p.front_bots = p.front_bots.clamp(3, 23);
         p.map = p.arena().into();
         p.loadouts = p.loadouts.clamped();
         p.name = clean_text(&p.name, MAX_NAME);
@@ -150,6 +166,37 @@ impl Profile {
             1 => self.bots = 1 + step(self.bots - 1, 7),
             2 => self.level = step(self.level as usize, LEVELS.len()) as u8,
             3 => self.map = maps[step(maps.iter().position(|m| *m == self.arena()).unwrap_or(0), maps.len())].into(),
+            _ => return,
+        }
+        self.save();
+    }
+
+    fn fronts() -> Vec<&'static str> {
+        crate::local::MAPS.into_iter().filter(|m| crate::local::allowed(m, FRONT)).collect()
+    }
+
+    pub fn front_map(&self) -> &'static str {
+        let maps = Self::fronts();
+        maps.iter().find(|m| **m == crate::local::name_now(&self.front)).copied().unwrap_or(maps[0])
+    }
+
+    /// The menu SOLO > KAMIKAZE FRONT.
+    pub fn front_rows(&self) -> Vec<String> {
+        vec![
+            "GO TO THE FRONT".into(),
+            format!("PILOTS          {} AGAINST {}", self.front_bots.div_ceil(2), self.front_bots.div_ceil(2)),
+            format!("LEVEL           {}", LEVELS[self.level as usize]),
+            format!("MAP             {}", crate::pretty_world(self.front_map())),
+        ]
+    }
+
+    pub fn front_turn(&mut self, row: usize, dir: i32) {
+        let step = |i: usize, n: usize| (i as i32 + dir).rem_euclid(n as i32) as usize;
+        let maps = Self::fronts();
+        match row {
+            1 => self.front_bots = 3 + 2 * step((self.front_bots - 3) / 2, 11),
+            2 => self.level = step(self.level as usize, LEVELS.len()) as u8,
+            3 => self.front = maps[step(maps.iter().position(|m| *m == self.front_map()).unwrap_or(0), maps.len())].into(),
             _ => return,
         }
         self.save();
@@ -787,6 +834,23 @@ pub struct RemoteBlast {
     mask: u32,
 }
 
+/// What the server made of the own blast.
+fn worth(mask: u32, pilots: u8, why: u8) -> (String, Color) {
+    let n = mask.count_ones();
+    let some = |n: u32, one: &str, more: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {more}")),
+    };
+    let what: Vec<String> = [some(pilots as u32, "PILOT", "PILOTS"), some(n, "TARGET", "TARGETS")].into_iter().flatten().collect();
+    match why {
+        B_ROUND_OVER => ("THE ROUND IS OVER".into(), GREY),
+        B_NOT_COUNTED | B_NOT_THERE => ("NOT COUNTED BY THE SERVER".into(), GREY),
+        _ if what.is_empty() => ("NOTHING HIT".into(), GREY),
+        _ => (format!("+{}   {}", n + 3 * pilots as u32, what.join(", ")), GREEN),
+    }
+}
+
 /// A gate was passed. The server adds the penalty to its own clock, and what it
 /// makes of it is what everybody sees.
 pub fn gate_of(d: &Drone, round: u8, gates: usize, t: u32) -> C2S {
@@ -861,6 +925,15 @@ pub struct NetClient {
     /// light crashes told of
     light_seen: u32,
     targets: Vec<f32>,
+    /// Kamikaze: the vehicles off their rounds, at this time of the server;
+    /// None from one that doesn't tell
+    flights: Option<(u32, Vec<(u8, flee::Flight)>)>,
+    /// Kamikaze: targets the server says are gone, and since when (our time)
+    gone: Option<(f64, Vec<(u8, u16)>)>,
+    /// own blasts it hasn't judged yet
+    unjudged: u8,
+    /// what the last one was worth, for a moment on the screen
+    pub worth: Option<(String, Color, f64)>,
     meshes: Vec<((usize, DroneBuild, usize), StaticMesh)>,
     // Dogfight: health and flags of everybody, the round's limits, and what
     // happened since the last frame
@@ -887,10 +960,13 @@ pub struct Mini {
     pub news: Vec<S2C>,
     /// colour of everybody: that of the team, the pen or the ribbon
     pub tints: Vec<(u16, Color)>,
+    /// FRONT: the field, and who is too far away for a name
+    pub layout: Option<Layout>,
+    pub far: Vec<u16>,
 }
 
 /// A map in the list of a vote.
-fn ballot(map: &str) -> String {
+pub fn ballot(map: &str) -> String {
     crate::pretty_world(map) + if crate::maps::gone(map).is_some() { " (NOT IN THE GAME)" } else { "" }
 }
 
@@ -916,6 +992,27 @@ impl NetClient {
     #[cfg(test)]
     pub fn solo_seed(at: &'static crate::minigames::rules::arena::Arena, bots: usize, level: u8, seed: u64) -> NetClient {
         Self::new(Line::Solo(crate::local::Local::mini(at, bots, level, seed)), "OFFLINE".into(), MINI, "ME", [5; 11])
+    }
+
+    /// FRONT against bots.
+    pub fn solo_front(map: &str, bots: usize, level: u8, name: &str, craft: Craft) -> NetClient {
+        eprintln!("mp: solo front on {map}, {bots} bots, {}", LEVELS[level.min(MIXED) as usize]);
+        Self::new(Line::Solo(crate::local::Local::front(map, bots, level, random())), "OFFLINE".into(), FRONT, name, craft)
+    }
+
+    /// The server that is here has to know the ground of the map.
+    pub fn give_land(&self, land: impl FnOnce() -> Option<crate::local::solid::Solid>) {
+        if let (Some(Line::Solo(l)), FRONT, Some(v)) = (&self.link, self.mode, &self.vote) {
+            if let Some(s) = land() {
+                l.put_land(&v.current, s);
+            }
+        }
+    }
+
+    /// A Kamikaze room in this program.
+    #[cfg(test)]
+    pub fn solo_kamikaze(map: &str) -> NetClient {
+        Self::new(Line::Solo(crate::local::Local::kamikaze(map)), "OFFLINE".into(), 2, "ME", [5; 11])
     }
 
     /// Another game on the server that is in this program.
@@ -982,6 +1079,10 @@ impl NetClient {
             jump: 0,
             light_seen: 0,
             targets: Vec::new(),
+            flights: None,
+            gone: None,
+            unjudged: 0,
+            worth: None,
             meshes: Vec::new(),
             vitals: Vec::new(),
             rules: (0, 0),
@@ -1032,7 +1133,7 @@ impl NetClient {
             match e {
                 Ev::Open => {
                     self.told = (self.name.clone(), self.craft, self.arms);
-                    let m = C2S::Hello { version: VERSION, mode: self.mode, key: self.key, name: self.name.clone(), craft: self.craft, caps: CAN_HOST, arms: self.arms };
+                    let m = C2S::Hello { version: VERSION, mode: self.mode, key: self.key, name: self.name.clone(), craft: self.craft, caps: CAN_HOST | SEES_FLIGHTS, arms: self.arms };
                     self.link.as_ref().unwrap().send(m.encode());
                 }
                 Ev::Msg(t, m) => {
@@ -1073,7 +1174,7 @@ impl NetClient {
         match m {
             S2C::Welcome { mode, .. } if mode != self.mode => {
                 eprintln!("mp: put into mode {mode}");
-                self.status = format!("THIS SERVER HAS NO {} YET", mode_label(self.mode));
+                self.status = format!("THIS SERVER HAS NO {} YET{}", mode_label(self.mode), if self.mode == FRONT { ", ONLY CLASSIC" } else { "" });
                 self.link = None;
             }
             S2C::Welcome { id, now, mode, .. } => {
@@ -1087,6 +1188,7 @@ impl NetClient {
                 self.peers.clear();
                 self.standings.clear();
                 self.blasts.clear();
+                (self.gone, self.flights, self.unjudged, self.rules) = (None, None, 0, (0, 0));
                 (self.bots, self.bot_host) = (Vec::new(), 0);
                 self.gun = None;
                 self.mini = Mini::default();
@@ -1162,6 +1264,7 @@ impl NetClient {
                         (p.track, p.now) = (Track::default(), None);
                     }
                     self.blasts.clear();
+                    (self.gone, self.unjudged) = (None, 0);
                 }
                 (self.epoch, self.since) = (epoch, since);
                 self.vote = Some(Vote { current, candidates, votes, online, needed });
@@ -1228,7 +1331,18 @@ impl NetClient {
                 self.mini.scores.clone_from(&l);
                 self.tell(S2C::Scores(l));
             }
-            S2C::Ball(_) | S2C::Goats { .. } | S2C::Event { .. } => self.tell(m),
+            S2C::Targets(l) => self.gone = Some((t, l)),
+            S2C::Flights { t, list } => self.flights = Some((t, list.into_iter().map(|(i, f)| (i, flee::Flight::told(f))).collect())),
+            S2C::Blasted { .. } if self.mode == FRONT => {
+                self.unjudged = self.unjudged.saturating_sub(1);
+                self.tell(m);
+            }
+            S2C::Blasted { mask, pilots, why } => {
+                self.unjudged = self.unjudged.saturating_sub(1);
+                self.worth = Some(worth(mask, pilots, why)).map(|(s, c)| (s, c, self.time()));
+            }
+            S2C::Layout(l) => self.mini.layout = Some(l),
+            S2C::Ball(_) | S2C::Goats { .. } | S2C::Event { .. } | S2C::Things { .. } | S2C::Front { .. } | S2C::Go { .. } | S2C::Link { .. } | S2C::Down { .. } => self.tell(m),
             S2C::Pings(l) => {
                 for (id, ms) in l {
                     if let Some(p) = self.peers.get_mut(&id) {
@@ -1253,6 +1367,16 @@ impl NetClient {
         (!self.on_map()).then_some(&v.current)
     }
 
+    /// The server let us in, and its map is loaded.
+    pub fn is_ready(&self) -> bool {
+        self.online() && self.on_map()
+    }
+
+    /// The clock of `start_in`, s.
+    pub fn seconds(&self) -> f64 {
+        self.time()
+    }
+
     fn on_map(&self) -> bool {
         self.vote.as_ref().is_some_and(|v| self.loaded.as_ref().is_some_and(|l| (l.0, &l.1) == (self.epoch, &v.current)))
     }
@@ -1262,6 +1386,7 @@ impl NetClient {
         self.loaded = Some((self.epoch, world.to_string()));
         self.targets = targets.iter().map(|t| t.phase).collect();
         self.last = None;
+        self.unjudged = 0;
         self.shown.clear();
         // back on the pad anyway
         self.my_round = Some(self.race.0);
@@ -1290,6 +1415,16 @@ impl NetClient {
         self.seat as u32
     }
 
+    /// The same, or the next one where nobody is.
+    pub fn free_seat(&self, place: impl Fn(u32) -> Vec3) -> u32 {
+        let free = |s: &u32| {
+            let at = place(*s);
+            self.peers.values().filter_map(|p| p.now).all(|p| (p.pos - at).with_y(0.0).length() > 5.0)
+        };
+        // (every second one first: who starts shall not hit who stands there)
+        (0..12).map(|i| self.seat() + [0, 2, 4, 6, 8, 10, 1, 3, 5, 7, 9, 11][i]).find(free).unwrap_or(self.seat())
+    }
+
     pub fn racing(&self) -> bool {
         self.mode == 0 && self.online()
     }
@@ -1316,9 +1451,9 @@ impl NetClient {
         self.mode == 3 && self.online() && self.race.1 == P_RUNNING
     }
 
-    /// Dogfight between two rounds: the vote is open without TAB.
+    /// Between two rounds of a fight: the vote is open without TAB.
     pub fn voting(&self) -> bool {
-        self.mode == 3 && self.online() && self.race.1 == P_RESULTS
+        matches!(self.mode, 2 | 3 | FRONT) && self.online() && self.race.1 == P_RESULTS
     }
 
     /// The server's bots are flown in this game.
@@ -1518,6 +1653,7 @@ impl NetClient {
             let gone = |t: &KamiTarget| !t.alive && t.respawn_t == KAMIKAZE_TARGET_RESPAWN_S;
             let mask = targets.iter().take(TARGETS as usize).enumerate().fold(0, |m, (i, t)| m | (gone(t) as u32) << i);
             self.send(C2S::Blast { pos: pos.into(), mask, look: [look.kind, look.size] });
+            self.unjudged = self.unjudged.saturating_add(1);
         }
     }
 
@@ -1530,22 +1666,42 @@ impl NetClient {
         std::iter::from_fn(|| self.blasts.pop_front()).find(|b| self.shown.insert(b.pos.to_array().map(f32::to_bits)))
     }
 
+    /// What the last blast was worth, while that is news.
+    pub fn worth_now(&self) -> Option<&(String, Color, f64)> {
+        self.worth.as_ref().filter(|w| self.mode == 2 && self.time() - w.2 < 2.6)
+    }
+
     /// Name of the pilot whose blast caught us.
     pub fn take_hit(&mut self) -> Option<String> {
         self.hit_by.take().map(|id| self.name_of(id).to_string())
     }
 
-    /// Everybody sees the vehicles in the same place: their position only
-    /// depends on the server's clock.
-    pub fn sync_targets(&self, targets: &mut [KamiTarget], terr: &Terrain) {
+    /// Everybody sees the vehicles in the same place: their rounds only depend
+    /// on the server's clock, and where they flee to it tells.
+    pub fn sync_targets(&mut self, targets: &mut [KamiTarget], terr: &Terrain, d: &Drone, dt: f32) {
         if !self.online() || self.targets.len() != targets.len() {
             return;
+        }
+        let now = self.time();
+        match &self.flights {
+            Some((t, list)) => flee::follow(targets, list, (now - self.local(*t)) as f32, dt),
+            None => flee::step(targets, &flee::threats(self, d), now as f32, dt),
         }
         let t = -self.until(self.since) as f64;
         for (v, p0) in targets.iter_mut().zip(&self.targets) {
             let r = ((v.rx + v.rz) * 0.5).max(8.0);
             v.phase = (*p0 as f64 + (v.speed * v.dir / r) as f64 * t).rem_euclid(std::f64::consts::TAU) as f32;
             update_target_pose(v, terr);
+        }
+        if let Some((at, gone)) = self.gone.take_if(|_| self.unjudged == 0) {
+            let ago = (now - at) as f32;
+            for (i, t) in targets.iter_mut().enumerate() {
+                let left = gone.iter().find(|g| g.0 as usize == i).map_or(0.0, |g| KAMIKAZE_TARGET_RESPAWN_S - g.1 as f32 / 1000.0 - ago);
+                // (both clocks end at about the same time)
+                if left > 0.3 || t.respawn_t > 0.3 {
+                    (t.alive, t.respawn_t) = (left <= 0.0, left.max(0.0));
+                }
+            }
         }
     }
 
@@ -1624,13 +1780,13 @@ impl NetClient {
         if taken.is_some() {
             all.sort_by(|a, b| a.2.pos.distance_squared(from).total_cmp(&b.2.pos.distance_squared(from)));
         }
-        for (id, p, pose) in all {
+        for (id, p, pose) in all.into_iter().filter(|a| !self.mini.far.contains(&a.0)) {
             let dist = pose.pos.distance(from);
             let a = (1.15 - dist / 700.0).clamp(0.0, 0.9);
             if a <= 0.0 {
                 continue;
             }
-            let col = if pose.flags & F_CRASHED != 0 { Color::new(1.0, 0.45, 0.35, a) } else if let Some(c) = self.tint(id) { Color::new(c.r * 0.7 + 0.3, c.g * 0.7 + 0.3, c.b * 0.7 + 0.3, a) } else if self.level_of(id).is_some() { Color::new(1.0, 0.8, 0.45, a) } else { Color::new(0.55, 0.9, 1.0, a) };
+            let col = if pose.flags & F_CRASHED != 0 { Color::new(1.0, 0.45, 0.35, a) } else if let Some(c) = self.tint(id) { let k = if self.mode == proto::FRONT { 0.5 } else { 0.7 }; Color::new(c.r * k + 1.0 - k, c.g * k + 1.0 - k, c.b * k + 1.0 - k, a) } else if self.level_of(id).is_some() { Color::new(1.0, 0.8, 0.45, a) } else { Color::new(0.55, 0.9, 1.0, a) };
             let c = view * (pose.pos + Vec3::Y * 1.6).extend(1.0);
             let (x, y) = (c.x / c.w.abs().max(1e-4), -c.y / c.w.abs().max(1e-4));
             if c.w > 0.0 && x.abs() < 1.0 && y.abs() < 1.0 {
@@ -1753,6 +1909,17 @@ impl NetClient {
                 }
             });
         }
+        // (an older server has no rounds, and tells no rules)
+        if self.mode == 2 && self.online() && self.rules.1 > 0 {
+            return match self.race.1 {
+                P_RUNNING => {
+                    let s = (self.rules.1 as f32 / 1000.0 + self.until(self.race.2)).max(0.0) as u32;
+                    Some(format!("{}:{:02}  -  PILOT 3, TARGET 1 POINT", s / 60, s % 60))
+                }
+                P_RESULTS => Some(format!("ROUND OVER  -  NEXT MAP IN {:.0} s", self.until(self.race.2).max(0.0).ceil())),
+                _ => None,
+            };
+        }
         if !self.racing() {
             return None;
         }
@@ -1767,11 +1934,11 @@ impl NetClient {
 
     /// Final order in the middle of the screen between two races.
     pub fn draw_results(&self) {
-        if !(self.racing() || self.mode == 3 && self.online()) || self.race.1 != P_RESULTS || self.standings.is_empty() {
+        if !(self.racing() || matches!(self.mode, 2 | 3) && self.online()) || self.race.1 != P_RESULTS || self.standings.is_empty() {
             return;
         }
         let rows = self.standings.len().min(10);
-        let vote = self.vote.as_ref().filter(|_| self.mode == 3);
+        let vote = self.vote.as_ref().filter(|_| self.mode >= 2);
         let (w, h) = (420.0, 58.0 + rows as f32 * 22.0 + if vote.is_some() { 100.0 } else { 0.0 });
         // the flight timer is 134 px above the bottom
         let pics = if vote.is_some() { crate::maps::vote_height(w, 3, screen_height() - 300.0 - h) } else { 0.0 };
@@ -1783,7 +1950,7 @@ impl NetClient {
         for (i, s) in self.standings.iter().take(rows).enumerate() {
             let ry = y + 54.0 + i as f32 * 22.0;
             let col = if s.id == self.id { GREEN } else { WHITE };
-            let time = if self.mode == 3 { format!("{} / {}", s.n, s.time) } else if s.flags & 1 != 0 { format!("{:.2} s", s.time as f32 / 1000.0) } else { format!("DNF ({} GATES)", s.n) };
+            let time = if self.mode == 3 { format!("{} / {}", s.n, s.time) } else if self.mode == 2 { s.n.to_string() } else if s.flags & 1 != 0 { format!("{:.2} s", s.time as f32 / 1000.0) } else { format!("DNF ({} GATES)", s.n) };
             let bot = self.level_of(s.id);
             let col = if bot.is_some() { BOT } else { col };
             draw_text(&format!("{}.  {}", i + 1, self.name_of(s.id)), x + 16.0, ry, 18.0, col);
@@ -1791,7 +1958,7 @@ impl NetClient {
             draw_text(&time, x + 270.0, ry, 18.0, col);
         }
         if let Some(v) = vote {
-            draw_text("KILLS / DEATHS", x + 270.0, y + 28.0, 14.0, GREY);
+            draw_text(if self.mode == 2 { "POINTS" } else { "KILLS / DEATHS" }, x + 270.0, y + 28.0, 14.0, GREY);
             let vy = y + h - pics - 82.0;
             draw_text(touch::say("NEXT MAP  -  TAP ONE, MOST VOTES WIN", "NEXT MAP  -  PRESS [1] [2] [3], MOST VOTES WIN"), x + 16.0, vy, 15.0, GREEN);
             for i in 0..3 {
@@ -1858,13 +2025,14 @@ impl NetClient {
             }
         };
         // in a dogfight the scores matter, not where the others are
-        let fight = self.mode == 3 || mini;
-        let place = |id: u16| if mini { self.mini.scores.iter().position(|s| s.id == id) } else { self.standings.iter().position(|s| s.id == id) };
+        let sides = self.mode == FRONT && self.online();
+        let fight = self.mode == 3 || mini || sides;
+        let place = |id: u16| if mini || sides { self.mini.scores.iter().position(|s| s.id == id) } else { self.standings.iter().position(|s| s.id == id) };
         let score = |id: u16| match self.mini.scores.iter().find(|s| s.id == id) {
             Some(s) => (s.score.to_string(), s.best.to_string()),
             None => place(id).map_or(("0".into(), "0".into()), |i| (self.standings[i].n.to_string(), self.standings[i].time.to_string())),
         };
-        row(hy, 14.0, GREY, ["PILOT", if mini { "POINTS" } else if fight { "KILLS" } else { "DIST" }, if mini { "BEST" } else if fight { "DEATHS" } else { "ALT" }, "STATUS", "AIRCRAFT", if self.is_solo() { "LEVEL" } else if self.bots.is_empty() { "PING" } else { "PING/LEVEL" }]);
+        row(hy, 14.0, GREY, ["PILOT", if mini || sides { "POINTS" } else if fight { "KILLS" } else { "DIST" }, if mini { "BEST" } else if sides { "HITS" } else if fight { "DEATHS" } else { "ALT" }, "STATUS", "AIRCRAFT", if self.is_solo() { "LEVEL" } else if self.bots.is_empty() { "PING" } else { "PING/LEVEL" }]);
         let line = Color::new(1.0, 1.0, 1.0, 0.16);
         draw_line(px + 14.0, hy + 6.0, px + pw - 14.0, hy + 6.0, 1.0, line);
         let alt = |p: Vec3| format!("{:.0} m", (p.y - terr.floor(p)).max(0.0));

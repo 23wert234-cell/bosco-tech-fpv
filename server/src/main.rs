@@ -36,6 +36,8 @@ struct Config {
     bots: usize,
     /// the same for the mini games
     mini_bots: usize,
+    /// ... and for FRONT, where the server flies them itself
+    front_bots: usize,
     bot_level: u8,
     check: Check,
 }
@@ -52,6 +54,7 @@ impl Default for Config {
             idle_timeout: Duration::from_secs(30),
             bots: 0,
             mini_bots: 4,
+            front_bots: 12,
             bot_level: MIXED,
             check: Check::On,
         }
@@ -404,7 +407,7 @@ fn start(bind: &str, cfg: Config) -> io::Result<SocketAddr> {
     let listener = TcpListener::bind(bind)?;
     let addr = listener.local_addr()?;
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
-    let world = World::new(seed).with_bots(cfg.bots, cfg.bot_level).with_mini_bots(cfg.mini_bots).with_check(cfg.check, maps::data);
+    let world = World::new(seed).with_bots(cfg.bots, cfg.bot_level).with_mini_bots(cfg.mini_bots).with_front_bots(cfg.front_bots, cfg.bot_level).with_check(cfg.check, maps::data).with_targets(maps::rounds);
     let srv = Arc::new(Server { cfg, start: Instant::now(), world: Mutex::new(world), conns: Mutex::default() });
     let ticker = srv.clone();
     std::thread::spawn(move || {
@@ -466,6 +469,7 @@ fn main() {
         proxy: var("MP_TRUST_PROXY").is_some_and(|v| v == "1"),
         bots: num("MP_BOTS", d.bots),
         mini_bots: num("MP_MINI_BOTS", d.mini_bots),
+        front_bots: num("MP_FRONT_BOTS", d.front_bots),
         bot_level: level,
         check,
         ..d
