@@ -1732,6 +1732,11 @@ pub mod tests {
             }
         }
 
+        /// Who flies: id, aircraft, where its guns point, and whether it shoots.
+        pub fn aims(&self) -> Vec<(u16, &Drone, Vec3, bool)> {
+            self.host.bots.iter().filter(|b| b.d.crash_t <= 0.0 && b.placed).map(|b| (b.id, &b.d, b.gun_dir(), b.trigger)).collect()
+        }
+
         fn bot(&self, id: u16) -> &Bot {
             self.host.bots.iter().find(|b| b.id == id).unwrap()
         }

@@ -359,3 +359,58 @@ fn the_middle_of_a_radio_is_no_dead_zone() {
     }
     assert_eq!(exact(Corr::default()), Corr::default());
 }
+
+/// AUTO SHOOT asks for this.
+#[test]
+fn only_a_radio_that_is_flown_with_is_a_radio_that_steers() {
+    use crate::trigger::radio;
+    let mut r = Rig::new("auto-shoot");
+    std::fs::write(r.home.join("controller.json"), PAD_CAL).unwrap();
+    assert!(!radio(), "nothing there");
+    r.plug(0, XBOX, &PAD_LIES, 0);
+    r.about(0, &[0.0, -1.0, -1.0, 0.0, 0.0, -1.0], [1.0, 0.0, 0.0, 0.0], "left stick up");
+    assert!(!radio(), "a gamepad");
+    // in flight the gamepad keeps it, whatever is plugged in beside it
+    r.flying = true;
+    r.plug(1, POCKET, &LIES, 0);
+    r.flies();
+    assert!(!radio(), "a radio that is only plugged in");
+    r.flying = false;
+    r.pull(0);
+    r.flies_as_a_radio(1);
+    assert!(radio() && !r.pads.calibrated(), "by its name");
+    // the keys take over, and the stick again
+    let (mut kt, mut sm) = (0.0, [0.0; 3]);
+    sticks(&|k| k == crate::KeyCode::W, &key_binds_defaults(), 0.0, &mut kt, 0.016, 0.016, 0.05, &mut sm);
+    assert!(!radio(), "the keyboard");
+    r.flies_as_a_radio(1);
+    assert!(radio());
+    // calibrated as what it is not
+    CAL.lock().unwrap().as_mut().unwrap().kind = 0;
+    assert!(radio());
+    r.pull(1);
+    assert!(!radio(), "gone");
+    // a name nobody knows, calibrated as a radio
+    r.plug(2, ("Model SM600", "0000", "0001"), &LIES, 0);
+    r.flies();
+    assert!(!radio());
+    *CAL.lock().unwrap() = Some(pads::preset("edgetx", false, &[0.0, 0.0, -1.0, 0.0]).unwrap());
+    r.flies_as_a_radio(2);
+    assert!(radio());
+}
+
+/// A switch that is on when the radio is plugged in is no press; put on later
+/// it is one for as long as it lies so (see trigger::Switch).
+#[test]
+fn a_switch_of_the_radio_is_a_button_that_stays() {
+    let mut r = Rig::new("auto-switch");
+    r.plug(0, POCKET, &LIES, 1 << 5);
+    let fire = || crate::pad_btn_pressed(PAD_BTNS.load(Relaxed), crate::pad_binds_defaults().fire);
+    assert!(!fire());
+    r.send(0, 1, 5, 0);
+    r.send(0, 1, 5, 1);
+    r.wait(0.4);
+    assert!(fire());
+    r.wait(0.4);
+    assert!(fire(), "it stays");
+}
