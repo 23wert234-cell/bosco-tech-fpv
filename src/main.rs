@@ -42,6 +42,7 @@ mod facade;
 mod flee;
 #[cfg(not(target_arch = "wasm32"))]
 mod gallery;
+mod gates;
 mod jpeg;
 mod light;
 mod meter;
@@ -412,14 +413,20 @@ struct WorldEntry {
     /// the fastest clean lap of src/fast_lap.rs with a new player's drone
     #[serde(default)]
     race_fast: std::collections::BTreeMap<String, f32>,
+    /// from GO to the first gate, for the demo pilot and for the fastest lap
+    #[serde(default)]
+    way_in: std::collections::BTreeMap<String, [f32; 2]>,
     #[serde(default)]
     #[allow(dead_code)]
     spots: Vec<String>,
 }
 impl WorldEntry {
+    fn way_in(&self, course: &str) -> [f32; 2] {
+        self.way_in.get(course).copied().unwrap_or_default()
+    }
     /// A map of the editor; its course is named by what is on it.
     fn custom(course: String) -> WorldEntry {
-        WorldEntry { world: places::CUSTOM.into(), races: vec![course], challenges: Vec::new(), challenge_targets: Default::default(), race_laps: Default::default(), race_fast: Default::default(), spots: Vec::new() }
+        WorldEntry { world: places::CUSTOM.into(), races: vec![course], challenges: Vec::new(), challenge_targets: Default::default(), race_laps: Default::default(), race_fast: Default::default(), way_in: Default::default(), spots: Vec::new() }
     }
 }
 const WORLDS_JSON: &str = include_str!("../data/worlds.json");
@@ -1077,6 +1084,7 @@ fn course_shown(course: &str) -> String {
 
 /// "world/course" of a record or a ghost, for the screen.
 fn key_shown(key: &str) -> String {
+    let key = &wing::old_key(key);
     key.split_once('/').map_or_else(|| pretty_world(key), |(w, c)| format!("{} / {}", pretty_world(w), course_shown(c)))
 }
 
@@ -1155,14 +1163,14 @@ fn chal_medal(t: f32, target: f32) -> Option<&'static str> {
 
 /// issue #99: the target in seconds for a "<World>/<Course>" key, when
 /// that course is a challenge carrying a target in worlds.json
-fn target_for(key: &str, worlds: &[WorldEntry]) -> Option<f32> {
+///
+/// `old`: for a time from before the clock started at GO. The way to the first
+/// gate comes on top, all of it for GOLD too, so nobody loses a medal.
+fn target_for(key: &str, worlds: &[WorldEntry], old: bool) -> Option<f32> {
     let (w, c) = key.trim_end_matches(TRACK).split_once('/')?;
-    worlds
-        .iter()
-        .find(|e| e.world == w)?
-        .challenge_targets
-        .get(c)
-        .copied()
+    let e = worlds.iter().find(|e| e.world == w)?;
+    let t = *e.challenge_targets.get(c)?;
+    Some(if old { t } else { (t + e.way_in(c)[0] / 0.8).ceil() })
 }
 
 /// The six medal times of a course (docs/MEDALS.md): SILVER is the demo pilot's
@@ -1170,10 +1178,13 @@ fn target_for(key: &str, worlds: &[WorldEntry]) -> Option<f32> {
 /// and those between are equal steps. A challenge's come from its target.
 fn medal_times(key: &str, worlds: &[WorldEntry]) -> [f32; 6] {
     let at = key.trim_end_matches(TRACK).split_once('/');
-    let half = |t: f32| (t * 2.0).round() / 2.0;
+    // (what the medals before this clock were rounded up by is in it: nobody
+    // may lose one)
+    let half = |t: f32| (t * 2.0 + 0.5).ceil() / 2.0;
     if let Some((lap, fast)) = at.filter(|_| !key.ends_with(TRACK)).and_then(|(w, c)| {
         let e = worlds.iter().find(|e| e.world == w)?;
-        Some((*e.race_laps.get(c)?, *e.race_fast.get(c)?))
+        let [slow, quick] = e.way_in(c);
+        Some((*e.race_laps.get(c)? + slow, *e.race_fast.get(c)? + quick))
     }) {
         let best = fast * MEDAL_FAST;
         let step = (lap / best).powf(0.25);
@@ -1181,12 +1192,12 @@ fn medal_times(key: &str, worlds: &[WorldEntry]) -> [f32; 6] {
     }
     let lap = at.and_then(|(w, c)| {
         if w == places::CUSTOM {
-            return Some(custom::lap_time());
+            return Some((custom::lap_time(), 0.0));
         }
         let e = worlds.iter().find(|e| e.world == w).filter(|e| !e.race_laps.is_empty())?;
-        e.race_laps.get(c).copied().or_else(|| e.challenge_targets.get(c).map(|t| t / MEDAL_LAP[5]))
+        e.race_laps.get(c).copied().or_else(|| e.challenge_targets.get(c).map(|t| t / MEDAL_LAP[5])).map(|t| (t, e.way_in(c)[0]))
     });
-    lap.map_or(MEDAL_T, |lap| MEDAL_LAP.map(|k| half(lap * k)))
+    lap.map_or(MEDAL_T, |(lap, way)| MEDAL_LAP.map(|k| half(lap * k + way)))
 }
 
 /// HUD text with a 1.5 px dark drop shadow, so telemetry stays legible
@@ -4059,6 +4070,9 @@ struct Ghost {
     /// none and load with an empty list
     #[serde(default)]
     splits: Vec<f32>,
+    /// from before the clock started at GO: it counts from the first gate
+    #[serde(skip)]
+    old: bool,
 }
 
 impl Ghost {
@@ -4066,6 +4080,21 @@ impl Ghost {
         self.s.clear();
         self.splits.clear();
         self.time = 0.0;
+    }
+    /// The time to beat. One of the old clock doesn't compare.
+    fn best_t(&self) -> f32 {
+        if self.s.is_empty() || self.old { f32::MAX } else { self.time }
+    }
+    /// What an old one did before the first gate nobody knows: it passes there
+    /// at the same moment as this run, and from there on the two compare.
+    fn align(&mut self, t: f32) {
+        if !self.old || self.s.is_empty() {
+            return;
+        }
+        let by = t - self.splits.first().copied().unwrap_or(self.s[0][0]);
+        self.s.iter_mut().for_each(|s| s[0] += by);
+        self.splits.iter_mut().for_each(|s| *s += by);
+        self.time += by;
     }
     fn record(&mut self, t: f32, pos: Vec3, rot: Quat) {
         if self.s.last().map_or(true, |l| t >= l[0] + GHOST_DT) {
@@ -4112,6 +4141,15 @@ fn load_ghost(course: &str) -> Option<Ghost> {
         }
     }
     None
+}
+
+/// Behind a time from before the clock started at GO.
+const OLD_CLOCK: &str = " FROM GATE 1";
+
+/// The best run of a record, or the one from before the clock started at GO.
+fn best_run(key: &str) -> Ghost {
+    let old = || load_ghost(&wing::old_key(key)).map(|g| Ghost { old: true, ..g });
+    load_ghost(key).or_else(old).unwrap_or_default()
 }
 
 fn save_ghost(g: &Ghost) {
@@ -4297,6 +4335,11 @@ impl Leaderboard {
     fn top(&self, course: &str) -> &[LbEntry] {
         self.courses.get(course).map(|v| v.as_slice()).unwrap_or(&[])
     }
+    /// The rows of the list: where there are none yet, those of the old clock.
+    fn rows(&self, key: &str) -> Vec<(&LbEntry, bool)> {
+        let new = self.top(key).iter().map(|e| (e, false));
+        new.chain(self.top(&wing::old_key(key)).iter().map(|e| (e, true))).take(LB_KEEP).collect()
+    }
 }
 
 fn load_board() -> Leaderboard {
@@ -4431,14 +4474,15 @@ fn drone_specs(class: usize, build: DroneBuild) -> [String; 3] {
     ]
 }
 
-fn draw_top5(x: f32, y: f32, title: &str, rows: &[LbEntry], hi: Option<usize>) {
+fn draw_top5(x: f32, y: f32, title: &str, rows: &[(&LbEntry, bool)], hi: Option<usize>) {
     let h = 34.0 + LB_KEEP as f32 * 20.0;
     draw_rectangle(x - 10.0, y - 22.0, 250.0, h, Color::new(0.04, 0.05, 0.07, 0.78));
     hud_text(title, x, y, 16.0, Color::new(0.8, 0.8, 0.85, 1.0));
     for i in 0..LB_KEEP {
         let yy = y + 22.0 + i as f32 * 20.0;
         let (txt, col) = match rows.get(i) {
-            Some(e) => (
+            Some((e, true)) => (format!("-  {:>7.2}{OLD_CLOCK}", e.time), Color::new(1.0, 1.0, 1.0, 0.55)),
+            Some((e, _)) => (
                 format!("{}. {:>7.2}  {:<3} {}", i + 1, e.time, e.ctrl, e.date),
                 if hi == Some(i) { Color::new(0.45, 1.0, 0.6, 1.0) } else { WHITE },
             ),
@@ -4480,6 +4524,8 @@ fn list_ghosts(wings: bool) -> Vec<(String, f32)> {
             }
         }
     }
+    // an old one only until there is one of the clock that starts at GO
+    out.retain(|(c, _)| !wing::is_old(c) || !seen.iter().any(|k| !wing::is_old(k) && wing::old_key(k) == *c));
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
 }
@@ -4838,10 +4884,12 @@ struct Drone {
     gates: u32,
     next: usize,
     race_t: f32,
-    /// pinned to the spawn pad until the start gate fires (StartMatch)
+    /// pinned to the spawn pad until GO
     on_pad: bool,
     finished: bool,
     racing: bool,
+    /// flew past the next gate, or through its frame
+    ev_miss: bool,
     armed: bool,
     acro: bool,
     prev: [f32; editor::map::MAX_CROSSINGS],
@@ -4944,8 +4992,6 @@ fn gust_accel(t: f32, wind_mult: f32, exposure: f32, agl: f32) -> Vec3 {
 /// collision tuning (issue #14)
 #[cfg_attr(not(test), allow(dead_code))]
 const DRONE_R: f32 = 0.17; // prop tips
-const BAR_R: f32 = 0.1; // gate planks are 0.2 m thick
-const CRASH_GATE_V: f32 = 7.0; // m/s into a gate bar
 const CRASH_GROUND_V: f32 = 5.0; // m/s into the terrain
 const CRASH_RESPAWN_S: f32 = 1.5;
 /// what uneven air turns a quad of size 1 by (aero.rs): tuned with this, the
@@ -5071,7 +5117,7 @@ impl Drone {
             amps: 0.0, pack_v: 25.2, steady: false,
             // acro is what an FPV quad is flown in; angle is the opt-in
             gates: 0, acro: true,
-            next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true, armed: true,
+            next: 0, race_t: 0.0, finished: false, racing: false, ev_miss: false, on_pad: true, armed: true,
             prev: [0.0; editor::map::MAX_CROSSINGS], prop: 0.0,
             crash_t: 0.0, drowned: false, real: false, soil: feet::Soil::HARD, down: down::Down::default(), light: down::Light::default(), fined: 0, timed: false, told: (0, 0.0), tumble: Vec3::ZERO, spin: Vec3::ZERO, mot: motors::Motors::default(), from: None,
             ev_bump: false, ev_crash: false, ev_light: false, ev_respawn: false, ev_pan: 0.0,
@@ -5494,76 +5540,8 @@ impl Drone {
         }
     }
 
-    /// kill the velocity into it (small bounce); hard hits crash
-    fn collide_gates(&mut self, gates: &mut [Gate], terrain: &Terrain, vis_scale: f32) {
-        if is_wing(self.class) {
-            return wing::collide_gates(self, gates, terrain);
-        }
-        let (_, core_r) = self.core_sphere(vis_scale);
-        let prop_r = PROP_R * vis_scale;
-        let blade_r = 0.014 * vis_scale;
-        let core_hit_r = core_r + BAR_R;
-        let blade_hit_r = blade_r + BAR_R;
-        let reach = (QUAD_ARM + PROP_R + 0.08) * vis_scale + BAR_R;
-        let (next, all) = (self.next, gates.len());
-        for (_, g) in gates.iter_mut().enumerate().filter(|(i, _)| custom::is_there(*i, next, all)) {
-            if (g.c - self.pos).length_squared() > 15.0 * 15.0 || g.side_of(self.pos).abs() > reach {
-                continue;
-            }
-            for (a, b) in g.bars(terrain) {
-                if self.pos.distance_squared(closest_on_segment(self.pos, a, b)) > reach * reach {
-                    continue;
-                }
-                // 1. Airframe core vs gate bar
-                let (core_c, _) = self.core_sphere(vis_scale);
-                let q = closest_on_segment(core_c, a, b);
-                let d = core_c - q;
-                let dist = d.length();
-                if dist < core_hit_r && dist >= 1e-5 {
-                    let n = d / dist;
-                    self.pos += n * (core_hit_r - dist);
-                    let vn = self.vel.dot(n);
-                    if vn < 0.0 {
-                        let impact = -vn;
-                        self.vel -= n * vn * 1.3;
-                        g.flash = 1.0;
-                        if impact > CRASH_GATE_V {
-                            self.crash(impact, n);
-                        } else if impact > 0.5 {
-                            self.ev_bump = true;
-                            self.ev_pan = self.pan_from_normal(n);
-                        }
-                    }
-                }
-                // 2. Four oriented prop discs vs gate bar
-                let hits = self.prop_centers(vis_scale).map(|rotor_c| {
-                    let q0 = closest_on_segment(rotor_c, a, b);
-                    let p_disc = self.closest_on_prop_disc(rotor_c, q0, prop_r);
-                    (p_disc.distance(closest_on_segment(p_disc, a, b)) < blade_hit_r).then(|| {
-                        let (n, pen) = self.disc_push(rotor_c, q0, prop_r, blade_hit_r);
-                        (rotor_c - self.pos, n, pen)
-                    })
-                });
-                for (lever, n, pen) in blows(hits).into_iter().flatten() {
-                    self.pos += n * pen;
-                    let impact = -self.vel.dot(n);
-                    let into = self.strike_arm(lever, n, 1.25, vis_scale);
-                    if impact > 0.0 {
-                        g.flash = 1.0;
-                        if impact > CRASH_GATE_V {
-                            self.crash(impact, n);
-                        } else if into > 0.5 {
-                            self.ev_bump = true;
-                            self.ev_pan = self.pan_from_normal(n);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     /// One frame of flight, in steps short enough that the frame rate makes
-    /// no difference and no gate bar can be jumped over. The planes divide the
+    /// no difference. The planes divide the
     /// frame themselves.
     fn update(
         &mut self,
@@ -5586,12 +5564,9 @@ impl Drone {
         let path = (self.vel.length() + 100.0 * dt) * dt + 0.05;
         let reach = (QUAD_ARM + PROP_R + 0.08) * spec.vis_scale + path;
         let over = if is_wing(self.class) { 0.0 } else { self.pos.y - reach - terrain.peak(self.pos.x, self.pos.z, reach) };
-        let by_gate = gates.iter().any(|g| {
-            (g.c - self.pos).length_squared() < (15.0 + path).powi(2) && g.side_of(self.pos).abs() < reach + BAR_R
-        });
         for _ in 0..n as usize {
             let wreck = self.crash_t > 0.0;
-            self.step(dt / n, pitch, roll, yaw, thr, wind_mult, rate, gates, terrain, over, by_gate, race_live, spec);
+            self.step(dt / n, pitch, roll, yaw, thr, wind_mult, rate, gates, terrain, over, race_live, spec);
             if wreck && self.crash_t <= 0.0 && (!self.real || self.ev_respawn) {
                 self.from = None;
                 break; // respawned: it starts with the next frame
@@ -5614,8 +5589,6 @@ impl Drone {
         terrain: &Terrain,
         // the lowest the quad can get above the highest ground this frame
         over: f32,
-        // it may touch a gate this frame
-        by_gate: bool,
         race_live: bool,
         mut spec: DroneSpec,
     ) {
@@ -5711,7 +5684,6 @@ impl Drone {
 
         if is_wing(self.class) {
             wing::fly(self, dt, [pitch, roll, yaw], wind_mult, rate, gates, terrain, &spec);
-            self.collide_gates(gates, terrain, spec.vis_scale);
             self.score_gates(gates, race_live);
             self.prop += self.rpm / 60.0 * 4.0 * dt;
             return;
@@ -5888,14 +5860,12 @@ impl Drone {
         let ceil = (gy + 220.0).max(150.0);
         if self.pos.y > ceil { self.pos.y = ceil; if self.vel.y > 0.0 { self.vel.y = 0.0; } }
 
-        if by_gate {
-            self.collide_gates(gates, terrain, spec.vis_scale);
-        }
         self.score_gates(gates, race_live);
         self.prop += self.rpm / 60.0 * 4.0 * dt;
     }
 
-    /// gate crossings: forward through the opening only, in order
+    /// gate crossings: forward through the opening only, in order. The frame
+    /// stops nobody, but who flies through it or past it has missed the gate
     /// (not while crashed: a tumbling wreck does not score)
     fn score_gates(&mut self, gates: &mut [Gate], race_live: bool) {
         let race_live = race_live && self.crash_t <= 0.0;
@@ -5906,20 +5876,15 @@ impl Drone {
                 break;
             }
             let s = g.side_of(self.pos);
-            // gate 0 is the start trigger: it is the only gate checked while
-            // the match is held, so crossing it starts the clock
             if race_live
-                && (self.racing || i == 0)
+                && self.racing
                 && i == self.next
                 && self.prev[i] <= 0.0
                 && s > 0.0
             {
-                let d = self.pos - g.c;
-                let lat = d.dot(g.side()).abs();
-                let h = d.y;
-                // the opening spans the posts (+-half width) from the bottom
-                // bar up to the top bar, with a small forgiveness margin
-                if lat < g.half_width() + 0.3 && h > -0.4 && h < g.height() + 0.4 {
+                if !g.opening(self.pos) {
+                    self.ev_miss |= g.just_missed(self.pos);
+                } else {
                     self.gates += 1;
                     g.flash = 1.0;
                     self.next += 1;
@@ -5950,7 +5915,7 @@ struct DemoHint {
 
 /// Where its usual way takes it into a slope or a post, or past the gate so that
 /// it has to turn back: course, gate it flies to.
-const DEMO_HINTS: [(&str, usize, DemoHint); 43] = [
+const DEMO_HINTS: [(&str, usize, DemoHint); 53] = [
     ("FrostDam/HighWire", 28, DemoHint { slope: 0.42, fast: 8.0 }),
     ("FrostDam/FrostbiteRun", 5, DemoHint { slope: -0.25, fast: 10.0 }),
     ("FrostDam/FrostbiteRun", 8, DemoHint { slope: 0.0, fast: 5.0 }),
@@ -5961,11 +5926,13 @@ const DEMO_HINTS: [(&str, usize, DemoHint); 43] = [
     ("OderPowerhouse/OderTwins_BunkerHouse", 20, DemoHint { slope: -0.1, fast: 16.0 }),
     ("AlpineTarn/BarnStorm", 14, DemoHint { slope: 0.35, fast: 12.0 }),
     ("AlpineTarn/CastleKeys", 7, DemoHint { slope: -0.1, fast: 12.0 }),
+    ("AlpineTarn/CastleKeys", 24, DemoHint { slope: 0.0, fast: 7.0 }),
     ("AlpineTarn/HighTrail", 13, DemoHint { slope: 0.0, fast: 12.0 }),
     ("AlpineTarn/OuterWard", 3, DemoHint { slope: -0.2, fast: 12.0 }),
+    ("AlpineTarn/OuterWard", 15, DemoHint { slope: 0.0, fast: 9.0 }),
     ("AlpineTarn/TarnCircuit", 7, DemoHint { slope: 0.0, fast: 12.0 }),
-    ("CoveTown/HilltopTour", 7, DemoHint { slope: 0.1, fast: 12.0 }),
-    ("CoveTown/MastAlley", 10, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("CoveTown/HilltopTour", 7, DemoHint { slope: -0.1, fast: 12.0 }),
+    ("CoveTown/MastAlley", 10, DemoHint { slope: -0.1, fast: 12.0 }),
     ("CoveTown/OldTownLanes", 5, DemoHint { slope: 0.1, fast: 9.0 }),
     ("CoveTown/StationLoop", 13, DemoHint { slope: 0.0, fast: 9.0 }),
     ("Etretat/Etretat_Arches", 25, DemoHint { slope: 0.0, fast: 12.0 }),
@@ -5979,6 +5946,7 @@ const DEMO_HINTS: [(&str, usize, DemoHint); 43] = [
     ("PalosVerdes/PalosVerdes_Hillside", 22, DemoHint { slope: 0.0, fast: 12.0 }),
     ("ParisSeine/Paris_TowerDive", 19, DemoHint { slope: 0.0, fast: 12.0 }),
     ("Petra/Petra_Siq", 24, DemoHint { slope: 0.1, fast: 12.0 }),
+    ("Petra/Petra_Siq", 25, DemoHint { slope: 0.2, fast: 12.0 }),
     ("PrairieRanch/EightSeconds", 0, DemoHint { slope: 0.0, fast: 12.0 }),
     ("PrairieRanch/RodeoRoundup", 0, DemoHint { slope: 0.1, fast: 12.0 }),
     ("QuarryWorks/BeltLimbo", 9, DemoHint { slope: 0.0, fast: 12.0 }),
@@ -5994,6 +5962,13 @@ const DEMO_HINTS: [(&str, usize, DemoHint); 43] = [
     ("RudersdorfWorks/Rudersdorf_KilnHalls", 4, DemoHint { slope: 0.0, fast: 12.0 }),
     ("WadiTemple/PharaohsMile", 17, DemoHint { slope: 0.0, fast: 12.0 }),
     ("WadiTemple/ThreeTombs", 20, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("CoveTown/HilltopTour", 3, DemoHint { slope: -0.1, fast: 8.0 }),
+    ("CoveTown/HilltopTour", 8, DemoHint { slope: -0.1, fast: 12.0 }),
+    ("RidgeShell/TopStorey", 4, DemoHint { slope: -0.1, fast: 12.0 }),
+    ("RedLode/RedDustRun", 21, DemoHint { slope: 0.1, fast: 12.0 }),
+    ("Fjordland/ChurchBells", 11, DemoHint { slope: 0.0, fast: 12.0 }),
+    ("FrostDam/MastCircle", 8, DemoHint { slope: -0.1, fast: 8.0 }),
+    ("KarstTown/UnderTheArches", 16, DemoHint { slope: 0.1, fast: 8.0 }),
 ];
 
 fn demo_hint(course: &str, gate: usize) -> DemoHint {
@@ -6008,69 +5983,10 @@ impl DemoHint {
     }
 }
 
-/// Speed the demo pilot adds to keep off a post or leg it would crash into, of
-/// a gate that isn't its next one: some courses pass close by an earlier gate.
-fn demo_dodge(d: &Drone, gates: &[Gate], terr: &Terrain) -> Vec3 {
-    let v = d.vel.with_y(0.0);
-    let (Some(dir), fast) = (v.try_normalize(), v.length()) else { return Vec3::ZERO };
-    let mut away = Vec3::ZERO;
-    // (its own comes first)
-    if gates.get(d.next).is_none_or(|g| (g.c - d.pos).with_y(0.0).length() < 8.0) {
-        return away;
-    }
-    for (_, g) in gates.iter().enumerate().filter(|(i, _)| *i != d.next && *i + 1 != d.next) {
-        if (g.c - d.pos).with_y(0.0).length_squared() > 400.0 || d.pos.y > g.c.y + g.height() + 0.6 {
-            continue;
-        }
-        for s in [-1.0f32, 1.0] {
-            let post = g.c + g.side() * (s * g.half_width());
-            let to = (post - d.pos).with_y(0.0);
-            let ahead = to.dot(dir);
-            let off = to - dir * ahead;
-            let into = fast * (1.0 - (off.length() / 0.25).powi(2)).max(0.0).sqrt();
-            // under the deck it stands on there is no leg
-            if (0.0..fast * 0.7).contains(&ahead) && into > CRASH_GATE_V && d.pos.y > terr.floor(post) - 0.2 {
-                away -= off.normalize_or(dir.cross(Vec3::Y)) * 3.0;
-            }
-        }
-    }
-    away
-}
-
 const DEMO_LEAD: f32 = 4.0;
 const DEMO_BACK: f32 = 10.0;
 
 impl Gate {
-    /// the solid frame as segments (issue #14): posts + top bar, or the
-    /// triangle's three sides, plus the support legs down to the ground,
-    /// matching what the draw code puts on screen
-    fn bars(&self, terrain: &Terrain) -> Vec<(Vec3, Vec3)> {
-        let side = self.side();
-        let up = Vec3::Y;
-        let (hw, ht) = (self.half_width(), self.height());
-        let mut v = Vec::with_capacity(6);
-        if self.shape != 6 {
-            for s in [-1.0f32, 1.0] {
-                let p = self.c + side * (s * hw);
-                v.push((p, p + up * ht));
-            }
-            v.push((self.c + side * hw + up * ht, self.c - side * hw + up * ht));
-        } else {
-            let apex = self.c + up * (ht + 1.0);
-            let (bl, br) = (self.c - side * hw, self.c + side * hw);
-            v.extend_from_slice(&[(bl, apex), (apex, br), (br, bl)]);
-        }
-        for s in [-1.0f32, 1.0] {
-            let p = self.c + side * (s * hw);
-            // on a bridge, down to its deck
-            let gy = if places::active() { terrain.floor(p) } else { terrain.height(p.x, p.z) };
-            if p.y - gy > 0.1 {
-                v.push((Vec3::new(p.x, gy, p.z), p));
-            }
-        }
-        v
-    }
-
     /// Demo autopilot target (#229 seed 4). Before the gate plane it is a
     /// point DEMO_LEAD metres past the opening along the direction of
     /// travel; steering at the centre itself made the heading undefined
@@ -6101,6 +6017,24 @@ impl Gate {
     fn side_of(&self, p: Vec3) -> f32 {
         (p - self.c).dot(self.normal())
     }
+    /// Is that inside the frame? The middle of the aircraft counts, and as much
+    /// beside it as a bar and a propeller are wide.
+    fn opening(&self, p: Vec3) -> bool {
+        let (lat, h) = ((p - self.c).dot(self.side()).abs(), p.y - self.c.y);
+        if self.shape == 6 {
+            let top = self.height() + 1.0;
+            return h > -0.4 && h < top + 0.4 && lat < self.half_width() * (1.0 - h / top).clamp(0.0, 1.0) + 0.3;
+        }
+        // (nothing closes it at the bottom)
+        lat < self.half_width() + 0.3 && h > -0.4 && h < self.height() + 0.4
+    }
+
+    /// So near beside the opening that it was meant.
+    fn just_missed(&self, p: Vec3) -> bool {
+        let (lat, h) = ((p - self.c).dot(self.side()).abs(), p.y - self.c.y);
+        !self.opening(p) && lat < self.half_width() + 6.0 && h > -8.0 && h < self.height() + 6.0
+    }
+
     /// per-route gate shapes: 0 square, 3 tower, 4 gate5x5, 5 end,
     /// 6 triangle (NewCheckpointTriangle)
     fn half_width(&self) -> f32 {
@@ -8509,18 +8443,6 @@ fn env_vec3(s: &str) -> Option<Vec3> {
     Some(Vec3::new(x, y, z))
 }
 
-/// The race start arch (issue #181): two side posts and the top bar, as
-/// (centre, full size) cubes. The bar spans past both posts and overlaps
-/// them vertically, so the frame reads as one continuous piece from any
-/// angle - the old version left a 1.6 m gap at each corner.
-fn start_arch_frame() -> Vec<(Vec3, Vec3)> {
-    vec![
-        (Vec3::new(-4.0, 2.2, -40.0), Vec3::new(0.5, 4.4, 0.5)),
-        (Vec3::new(4.0, 2.2, -40.0), Vec3::new(0.5, 4.4, 0.5)),
-        (Vec3::new(0.0, 4.2, -40.0), Vec3::new(9.0, 0.5, 0.56)),
-    ]
-}
-
 /// Gates along the course meander.
 fn build_gates(seed: f32, prof: &CourseProfile) -> Vec<Gate> {
     // the gate count fits the basin (last gate z >= -810) and the 32-slot
@@ -10117,6 +10039,10 @@ void main() {
     }
 #ifdef WALL
 //LIT
+#elif !defined(GROUND)
+    // what has a lamp of its own for the night (gates.rs): a roughness above 1
+    // (by day the sun comes a little through it from behind)
+    if (v_nrm.w > 1.0) lit = max(lit, c.rgb * ((v_nrm.w - 1.0) * (RtCfg.z > 0.5 ? 1.0 : 0.75)));
 #endif
     // an explosion close by
     if (BoomCol.r > 0.0) {
@@ -10742,87 +10668,6 @@ fn puff_image() -> Image {
 
 fn make_cloud_texture(soft: bool) -> Texture2D {
     let t = Texture2D::from_image(&backdrop::cloud_image(soft));
-    t.set_trilinear_mipmaps();
-    t
-}
-
-/// The bands of a gate's bars, in the colours of our logo: slanted stripes of
-/// blue, white and orange. Blue and orange are the pair that stays apart for
-/// every common kind of colour blindness, and the white between them stands
-/// out from grass, rock and night. One period is 32 px, the strip has four, so
-/// a bar shows several of them at any distance.
-fn gate_band_rgb(x: u32, y: u32) -> [f32; 3] {
-    const BLUE: [f32; 3] = [0.10, 0.50, 1.0];
-    const WHITE: [f32; 3] = [0.95, 0.95, 0.93];
-    const ORANGE: [f32; 3] = [1.0, 0.55, 0.0];
-    match (x + y) % 32 {
-        0..=11 => BLUE,
-        12..=16 | 27..=31 => WHITE,
-        _ => ORANGE,
-    }
-}
-
-fn gate_ring_image() -> Image {
-    let (w, h) = (128u16, 16u16);
-    let mut bytes = vec![0u8; w as usize * h as usize * 4];
-    for y in 0..h {
-        for x in 0..w {
-            let [r, g, b] = gate_band_rgb(x as u32, y as u32);
-            // a touch of vertical shading so the ring reads as a tube
-            let k = 0.85 + 0.3 * (1.0 - ((y as f32 - 7.5) / 8.0).abs());
-            let o = ((y * w + x) * 4) as usize;
-            bytes[o] = (r * k * 255.0) as u8;
-            bytes[o + 1] = (g * k * 255.0) as u8;
-            bytes[o + 2] = (b * k * 255.0) as u8;
-            bytes[o + 3] = 255;
-        }
-    }
-    Image {
-        width: w,
-        height: h,
-        bytes,
-    }
-}
-
-fn make_gate_ring_texture() -> Texture2D {
-    let t = Texture2D::from_image(&gate_ring_image());
-    t.set_trilinear_mipmaps();
-    t
-}
-
-/// The flags on the posts of a gate: a pennant with two tails on its pole.
-/// 0 nothing, 1 rim and pole, 2 orange, 3 blue.
-fn pennant(x: i32, y: i32) -> u8 {
-    let cloth = |x: i32, y: i32| {
-        let up = (y - 10).abs();
-        (4..=30).contains(&x) && up <= 8 && x <= 22 + up
-    };
-    if (2..=4).contains(&x) && (1..=31).contains(&y) {
-        1
-    } else if !cloth(x, y) {
-        0
-    } else if [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|d| !cloth(x + d.0, y + d.1)) {
-        1
-    } else if x <= 12 {
-        3
-    } else {
-        2
-    }
-}
-
-fn pennant_image() -> Image {
-    let (w, h) = (32u16, 32u16);
-    let mut bytes = Vec::with_capacity(w as usize * h as usize * 4);
-    for y in 0..h as i32 {
-        for x in 0..w as i32 {
-            bytes.extend([[0, 0, 0, 0], [242, 242, 237, 255], [255, 140, 0, 255], [26, 128, 255, 255]][pennant(x, y) as usize]);
-        }
-    }
-    Image { width: w, height: h, bytes }
-}
-
-fn make_pennant_texture() -> Texture2D {
-    let t = Texture2D::from_image(&pennant_image());
     t.set_trilinear_mipmaps();
     t
 }
@@ -12401,8 +12246,8 @@ fn gate_shadow(g: &Gate, ground: impl Fn(Vec3) -> f32) {
         // crossed planks, so it is as wide from every side
         let d = (b - a).normalize_or_zero();
         let n = d.cross(if d.y.abs() > 0.9 { Vec3::X } else { Vec3::Y }).normalize_or_zero();
-        bar3d(a, b, n, 0.2, WHITE, None);
-        bar3d(a, b, d.cross(n), 0.2, WHITE, None);
+        bar3d(a, b, n, 0.2, WHITE);
+        bar3d(a, b, d.cross(n), 0.2, WHITE);
     };
     for s in [-1.0f32, 1.0] {
         let p = g.c + side * (s * hw);
@@ -12423,7 +12268,7 @@ fn gate_shadow(g: &Gate, ground: impl Fn(Vec3) -> f32) {
     }
 }
 
-fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<&Texture2D>) {
+fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color) {
     let dir = (p2 - p1).normalize();
     let perp = n.cross(dir).normalize() * (t * 0.5);
     // flat plank facing n: two-sided Lambert against the world sun
@@ -12435,7 +12280,7 @@ fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<&Texture2D
         Vertex::new2(p2 + perp, vec2(1.0, 1.0), col),
         Vertex::new2(p1 + perp, vec2(0.0, 1.0), col),
     ];
-    draw_triangles(&vs, &TWO_SIDED, tex);
+    draw_triangles(&vs, &TWO_SIDED, None);
 }
 
 #[macroquad::main(conf)]
@@ -12462,7 +12307,7 @@ async fn main() {
     gamepad_thread();
     pointer::begin();
     let foliage_img = later(nature::atlas_image);
-    let [end_tex, big_tex] = ["assets/end_gate.png", "assets/big_gate.png"].map(texture_later);
+    let gate_img = later(gates::picture);
     #[cfg(not(target_arch = "wasm32"))]
     let cliff_tex = texture_later(CLIFF);
     // the biggest picture of all, and few maps have it: `cliffs_there`
@@ -12482,7 +12327,8 @@ async fn main() {
         AmbFamily::Plant,
     ]
     .map(|fam| later(move || make_amb(fam)));
-    let (end_tex, big_tex, cliff_tex) = (end_tex(), big_tex(), cliff_tex());
+    let mut gate_look = gates::Look::new(&gate_img());
+    let cliff_tex = cliff_tex();
     // soft cloud puffs for the drifting billboard layer (issue #80)
     let puff_tex = Texture2D::from_image(&puff_img());
     puff_tex.set_trilinear_mipmaps();
@@ -12498,8 +12344,6 @@ async fn main() {
     lawn_tex.set_trilinear_mipmaps();
     let glare_tex = make_glare_texture();
     // issue #77: ring bands and flags
-    let ring_tex = make_gate_ring_texture();
-    let flag_tex = make_pennant_texture();
     let wall_tex = wall_tex();
     let shaft_mat = load_shaft_material();
     // world material with distance fog (issue #15), atmospheric sky shader, and wind-swaying foliage shader
@@ -12560,11 +12404,8 @@ async fn main() {
     let mut ground = load_ground(places::QUARRY, None).await;
     // mip chains for the world textures: kills distance aliasing like UE's
     // default LODBias/forced-lod texture streaming
-    for t in [&end_tex, &big_tex, &cliff_tex] {
-        t.set_trilinear_mipmaps();
-        set_anisotropy(t, 8);
-    }
-    // the tiled cliff texture repeats (the gate atlases stay clamped)
+    cliff_tex.set_trilinear_mipmaps();
+    set_anisotropy(&cliff_tex, 8);
     set_repeat(&cliff_tex);
     // motor audio: directly load the synthesized rotor loop
     // and drive both layers with continuous pitch shifting.
@@ -12648,8 +12489,6 @@ async fn main() {
             None
         }
     };
-    end_tex.set_filter(FilterMode::Linear);
-    big_tex.set_filter(FilterMode::Linear);
 
     // issue #123: one defaults table shared by a fresh boot and the
     // migration of an older options.json
@@ -13158,6 +12997,7 @@ async fn main() {
     // gate-pass popup ("GATE 7/26  +3.4 s") and the split it shows
     let mut gate_pop = 0.0f32;
     let mut gate_pop_txt = String::new();
+    let mut gate_missed = false;
     let mut last_gate_t = 0.0f32;
     // finish screen: this run set a new best time on the course
     let mut new_record = false;
@@ -13571,7 +13411,6 @@ async fn main() {
     let mut cd_prev = 4i32;
     // the match stays held until the drone crosses the start gate (gate 0);
     // freestyle runs have no gates so they go live at GO
-    let mut started = false;
     let mut best_medal: Option<usize> = None;
     let mut prev_next = 0usize;
     let mut gate_streak = 0u32;
@@ -13599,7 +13438,7 @@ async fn main() {
     let mut ghost_rec = Ghost::default();
     // the best run of the current course, persisted across restarts
     let mut rec_key = wing::record_key(&course_key, set_drone_class);
-    let mut ghost_best = load_ghost(&rec_key).unwrap_or_default();
+    let mut ghost_best = best_run(&rec_key);
     let mut board = load_board();
     // far silhouette rings (issue #79), rebuilt when the world changes
     let mut horizon = StaticMesh::new(&Mesh { texture: Some(range_tex.clone()), ..backdrop::ranges(&cur_pal, &terrain) });
@@ -13608,9 +13447,9 @@ async fn main() {
     let mut flocks: Vec<Flock> = Vec::new();
     let mut flock_key = (String::new(), f32::NAN, usize::MAX);
     let mut lb_rank: Option<usize> = None;
-    let mut best_t = if ghost_best.s.is_empty() { f32::MAX } else { ghost_best.time };
-    if best_t < f32::MAX {
-        eprintln!("ghost: loaded {} ({:.2} s, {} samples)", course_key, best_t, ghost_best.s.len());
+    let mut best_t = ghost_best.best_t();
+    if !ghost_best.s.is_empty() {
+        eprintln!("ghost: loaded {} ({:.2} s, {} samples)", course_key, ghost_best.time, ghost_best.s.len());
     }
     let mut finish_wall: Option<std::time::Instant> = None;
     // issue #42: live delta vs the best run's split at the last gate, and
@@ -13910,8 +13749,10 @@ async fn main() {
                                 let key = format!("{}/{c}", worlds[menu_world].world);
                                 let rec = wing::record_key(&key, set_drone_class);
                                 // issue #99: the medal for the best ghost's time
-                                let medal = target_for(&key, &worlds).and_then(|tgt| load_ghost(&rec).and_then(|g| chal_medal(g.time, tgt)));
-                                let best = board.top(&rec).first().map(|e| format!("{:.2} s", e.time));
+                                let g = best_run(&rec);
+                                let medal = target_for(&key, &worlds, g.old).and_then(|tgt| chal_medal(g.time, tgt));
+                                let time = |k: &str, clock: &str| board.top(k).first().map(|e| format!("{:.2} s{clock}", e.time));
+                                let best = time(&rec, "").or_else(|| time(&wing::old_key(&rec), OLD_CLOCK));
                                 [medal.map(str::to_string), best].into_iter().flatten().collect::<Vec<_>>().join("  ")
                             };
                             course_notes = Some((menu_world, set_drone_class, cl.iter().map(note).collect()));
@@ -13921,7 +13762,7 @@ async fn main() {
                     }
                     pages::GHOSTS => {
                         let gh = list_ghosts(wing);
-                        headed("YOUR BEST RUNS", if gh.is_empty() { vec![Line::go("NO GHOSTS YET - SET ONE IN RANKED")] } else { gh.iter().map(|(c, t)| Line { value: format!("{t:.1} s"), ..Line::go(key_shown(c)) }).collect() })
+                        headed("YOUR BEST RUNS", if gh.is_empty() { vec![Line::go("NO GHOSTS YET - SET ONE IN RANKED")] } else { gh.iter().map(|(c, t)| Line { value: format!("{t:.1} s{}", if wing::is_old(c) { OLD_CLOCK } else { "" }), ..Line::go(key_shown(c)) }).collect() })
                     }
                     pages::TRACK => headed(&format!("{} GATES, TARGET TIME {}", ed_shapes.len(), if TARGET_TIMES[ed_target_idx] > 0.0 { format!("{:.0} s", TARGET_TIMES[ed_target_idx]) } else { "OFF".into() }), ed_shapes.iter().enumerate().map(|(i, s)| Line {
                         value: GATE_SHAPE_NAMES[GATE_SHAPES.iter().position(|x| x == s).unwrap_or(0)].into(),
@@ -14045,8 +13886,10 @@ async fn main() {
             }
             if countdown <= 0.0 {
                 go_flash = 0.7;
-                started = gates.is_empty();
                 drone.on_pad = false;
+                drone.racing = true;
+                // (who comes to a race that runs starts behind)
+                drone.race_t = mp_client.as_ref().filter(|mp| mp.racing()).and_then(|mp| mp.start_in()).map_or(0.0, |t| (-t).max(0.0));
                 if let Some(s) = &race_go {
                     macroquad::audio::play_sound(
                         s,
@@ -14066,15 +13909,10 @@ async fn main() {
                 eprintln!("*** START MATCH ***");
             }
         } else if !menu || online && menu_from_race {
-            // countdown finished and no menu in the way: the race is live once
-            // the start gate has been crossed
-            // freestyle has no gates: nothing to cross, so it goes live at GO
-            if !started && (drone.gates > 0 || gates.is_empty()) {
-                started = true;
-                drone.on_pad = false;
-                eprintln!("START GATE");
-            }
-            drone.racing = started;
+            // the clock runs from GO on; freestyle and the training have no
+            // countdown and are live at once
+            drone.racing = countdown <= 0.0;
+            drone.on_pad &= !drone.racing;
             if go_flash > 0.0 {
                 go_flash -= dt;
             }
@@ -14122,8 +13960,7 @@ async fn main() {
                 let vf = drone.vel.x * fx + drone.vel.z * fz;
                 let vr = drone.vel.x * rx + drone.vel.z * rz;
                 let vf_des = (dist * 0.8).clamp(2.0, hint.fast);
-                let dodge = demo_dodge(&drone, &gates, &terrain);
-                let vr_des = ((dx * rx + dz * rz) * 0.8).clamp(-8.0, 8.0) + dodge.x * rx + dodge.z * rz;
+                let vr_des = ((dx * rx + dz * rz) * 0.8).clamp(-8.0, 8.0);
                 pit = ((vf - vf_des) * 0.06).clamp(-0.9, 0.5);
                 rol = ((vr_des - vr) * 0.06).clamp(-0.8, 0.8);
                 if tick % 60 == 0 {
@@ -14162,8 +13999,6 @@ async fn main() {
             }
         }
         // headless harness: engage as soon as the quad is off the pad;
-        // racing worlds only go live at the start gate (#23), but RTH must
-        // work from takeoff
         if rth_hook && rth == Rth::Off && !drone.on_pad && drone.crash_t <= 0.0 && !drone.finished {
             rth = Rth::Climb;
             rth_acro = drone.acro;
@@ -15118,7 +14953,6 @@ async fn main() {
                 }
                 kbd_thr = 0.0;
                 touch::rest();
-                started = false;
                 trick_track = TrickTrack::new();
                 trick_score = 0.0;
                 trick_pending = false;
@@ -15349,8 +15183,8 @@ async fn main() {
                 if key != course_key || custom_run {
                     course_key = key;
                     rec_key = wing::record_key(&course_key, set_drone_class);
-                    ghost_best = load_ghost(&rec_key).unwrap_or_default();
-                    best_t = if ghost_best.s.is_empty() { f32::MAX } else { ghost_best.time };
+                    ghost_best = best_run(&rec_key);
+                    best_t = ghost_best.best_t();
                     best_medal = None;
                 }
                 if let Some(e) = shelf.edit.as_mut().filter(|_| own.is_some()) {
@@ -15380,8 +15214,8 @@ async fn main() {
         // between quad and wing the run starts over, against its own records
         if rec_key != wing::record_key(&course_key, set_drone_class) {
             rec_key = wing::record_key(&course_key, set_drone_class);
-            ghost_best = load_ghost(&rec_key).unwrap_or_default();
-            best_t = if ghost_best.s.is_empty() { f32::MAX } else { ghost_best.time };
+            ghost_best = best_run(&rec_key);
+            best_t = ghost_best.best_t();
             best_medal = None;
             ghost_rec.clear();
             let acro = drone.acro;
@@ -15398,7 +15232,6 @@ async fn main() {
             kbd_thr = 0.0;
             touch::rest();
             rth = Rth::Off;
-            started = false;
             countdown = if race_mode == 1 { 0.0 } else { 3.0 };
             cd_prev = 4;
             was_finished = false;
@@ -15639,7 +15472,6 @@ async fn main() {
                 touch::rest();
                 rth = Rth::Off;
                 disq_t = -1.0;
-                started = false;
                 // freestyle has no start gate to hold for: go live immediately
                 countdown = if race_mode == 1 { 0.0 } else { 3.0 };
                 cd_prev = 4;
@@ -16348,6 +16180,7 @@ async fn main() {
             let split = drone.race_t - last_gate_t;
             last_gate_t = drone.race_t;
             gate_pop = 1.3;
+            gate_missed = false;
             // issue #118: the streak builds while gates chain without a
             // crash; the blip pitch rises with it
             gate_streak += 1;
@@ -16357,6 +16190,9 @@ async fn main() {
             }
             // per-gate split for the ghost duel (issue #42)
             ghost_rec.splits.push(drone.race_t);
+            if drone.next == 1 {
+                ghost_best.align(drone.race_t);
+            }
             live_delta = ghost_best
                 .splits
                 .get(drone.next - 1)
@@ -16385,6 +16221,14 @@ async fn main() {
                     s,
                     macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv },
                 );
+            }
+        }
+        if std::mem::take(&mut drone.ev_miss) && !menu {
+            gate_pop = 1.6;
+            gate_missed = true;
+            gate_pop_txt = format!("GATE {} MISSED - FLY THROUGH IT", drone.next + 1);
+            if let Some(s) = &gate_blips[0] {
+                macroquad::audio::play_sound(s, macroquad::audio::PlaySoundParams { looped: false, volume: 0.35 * mv });
             }
         }
         if drone.next < prev_next || (drone.race_t == 0.0 && last_gate_t != 0.0) {
@@ -16462,7 +16306,6 @@ async fn main() {
                 countdown = if race_mode == 1 { 0.0 } else { 3.0 };
                 cd_prev = 4;
                 was_finished = false;
-                started = false;
                 finish_wall = None;
                 ghost_rec.clear();
             }
@@ -16481,7 +16324,6 @@ async fn main() {
                 countdown = if race_mode == 1 { 0.0 } else { 3.0 };
                 cd_prev = 4;
                 was_finished = false;
-                started = false;
             }
         }
         if let Some(wt) = warp_t {
@@ -16631,7 +16473,7 @@ async fn main() {
             new_record = drone.race_t < best_t;
             // keep the run vs the best it raced against before a record
             // overwrites the ghost (issue #42)
-            finish_cmp = (ghost_rec.splits.clone(), ghost_best.splits.clone(), best_t);
+            finish_cmp = (ghost_rec.splits.clone(), ghost_best.splits.clone(), if ghost_best.s.is_empty() { f32::MAX } else { ghost_best.time });
             finish_tgt = gate_targets(&gates);
             // local top 5 (issue #96); warped test runs don't count
             lb_rank = None;
@@ -17412,6 +17254,14 @@ async fn main() {
                     }
                 }
                 if job.kind < 3 {
+                    if race_mode != 1 {
+                        for (a, b, w) in gates::Arch::at(active_pad(), |x, z| terrain.height(x, z)).bars() {
+                            let d = (b - a).normalize_or_zero();
+                            let n = d.cross(if d.y.abs() > 0.9 { Vec3::X } else { Vec3::Y }).normalize_or_zero();
+                            bar3d(a, b, n, w, WHITE);
+                            bar3d(a, b, d.cross(n), 0.34, WHITE);
+                        }
+                    }
                     for (_, g) in gates.iter().enumerate().filter(|(i, _)| custom::is_there(*i, drone.next, gates.len())) {
                         if job.sees(g.c - Vec3::splat(8.0), g.c + Vec3::splat(12.0)) {
                             gate_shadow(g, |p| if places::active() { terrain.floor(p) } else { terrain.height(p.x, p.z) });
@@ -17940,45 +17790,6 @@ async fn main() {
                 }
             }
         }
-        // runway + start arch at the race line: race courses
-        // only - freestyle is an open playground and has no start gate or pad
-        // (#181). Posts + top bar are one continuous frame; the beacon on
-        // top is amber while the countdown runs, green at GO.
-        if race_mode != 1 {
-            let (pad, pad_yaw) = active_pad();
-            let default_pad = pad == Vec3::ZERO && pad_yaw == 0.0;
-            let arch_shift = if default_pad { 0.0 } else { 33.0 };
-            let arch_local_z = arch_shift - 40.0;
-            let rot_y = Mat4::from_rotation_y(pad_yaw);
-            let arch_world = Vec3::new(pad.x, pad.y, pad.z) + (rot_y * Vec3::new(0.0, 0.0, arch_local_z).extend(1.0)).truncate();
-            // Sample the ground under both posts and sink base_y slightly into the slope
-            // so the arch never floats over dips or uneven terrain.
-            let left_w = arch_world + (rot_y * Vec3::new(-4.0, 0.0, 0.0).extend(1.0)).truncate();
-            let right_w = arch_world + (rot_y * Vec3::new(4.0, 0.0, 0.0).extend(1.0)).truncate();
-            let g_left = terrain.height(left_w.x, left_w.z);
-            let g_right = terrain.height(right_w.x, right_w.z);
-            let base_y = g_left.min(g_right) - 0.15;
-            let m_pad = Mat4::from_translation(Vec3::new(pad.x, base_y, pad.z)) * rot_y;
-            let m_arch = m_pad * Mat4::from_translation(Vec3::new(0.0, 0.0, arch_shift));
-            unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m_arch);
-            for (c, sz) in start_arch_frame() {
-                draw_cube(c, sz, None, Color::new(0.85, 0.85, 0.88, 1.0));
-            }
-            let lamp = if countdown <= 0.0 {
-                (0.3, 1.0, 0.4)
-            } else if (tick / 30) % 2 == 0 {
-                (1.0, 0.8, 0.2)
-            } else {
-                (0.25, 0.2, 0.1)
-            };
-            draw_cube(
-                Vec3::new(0.0, 4.6, -40.0),
-                Vec3::new(0.5, 0.6, 0.3),
-                None,
-                Color::new(lamp.0, lamp.1, lamp.2, 1.0),
-            );
-            unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
-        }
         // FPV pilot standing with radio controller + goggles at the signal origin
         {
             let (ppos, pyaw) = spawn::pilot(&terrain);
@@ -18026,130 +17837,50 @@ async fn main() {
         } else {
             gl_use_default_material();
         }
-        // freestyle structures now render as textured BuildingBatches above
-        // gates
+        // the start arch stands on race courses only: freestyle is an open
+        // playground (#181). Its lamps count down with the clock.
+        let start_arch = (race_mode != 1).then(|| gates::Arch::at(active_pad(), |x, z| terrain.height(x, z)));
+        if let Some(a) = start_arch.as_ref().filter(|a| frustum.sees(a.o + Vec3::Y * 2.5, 7.0)) {
+            gate_look.arch(a);
+        }
         for (i, g) in gates.iter().enumerate().filter(|(i, _)| custom::is_there(*i, drone.next, gates.len())) {
-            let side = g.side(); // lateral
-            let nrm = g.normal(); // gate plane normal = direction of travel
-            let up = Vec3::new(0.0, 1.0, 0.0);
-            let (_, gcorner) = gate_colors(i, drone.next, 26, set_cb);
-            let col = if g.flash > 0.0 { WHITE } else { frame_tint(i, drone.next, set_cb) };
-            let hw = g.half_width();
-            let ht = g.height();
-            // support legs: the opening floats 1-7 m up, so stand the frame
-            // on the ground instead of leaving it hanging in the air
-            for s in [-1.0f32, 1.0f32] {
-                let p = g.c + side * (s * hw);
-                // (a leg is at most 14 m long there; asking for the floor is dear)
-                if places::active() && !frustum.sees(p - Vec3::Y * 7.0, 7.3) {
-                    continue;
-                }
-                let gy = if places::active() { leg_floor.at(p, frame as u64, |p| terrain.floor(p)) } else { terrain.height(p.x, p.z) };
-                let leg = p.y - gy;
-                // high above a gorge or the sea a gate hangs free
-                let hung = places::active() && leg > 14.0;
-                if leg > 0.1 && !hung && frustum.sees(Vec3::new(p.x, gy + leg * 0.5, p.z), leg * 0.5 + 0.2) {
-                    bar3d(
-                        Vec3::new(p.x, gy, p.z),
-                        p,
-                        nrm,
-                        0.12,
-                        Color::new(0.2, 0.2, 0.22, 1.0),
-                        None,
-                    );
-                }
-            }
-            // everything but the legs and the pylon fits in this sphere
-            let seen = frustum.sees(g.c, hw + ht + 4.0);
-            if !seen {
-                // off-screen
-            } else if g.shape != 6 {
-                for s in [-1.0f32, 1.0f32] {
-                    let p = g.c + side * (s * hw);
-                    bar3d(p, p + up * ht, nrm, 0.2, col, Some(&ring_tex));
-                }
-                bar3d(
-                    g.c + side * hw + up * ht,
-                    g.c - side * hw + up * ht,
-                    nrm,
-                    0.2,
-                    col,
-                    Some(&ring_tex),
-                );
-            } else {
-                // triangle: apex above centre, base across the opening
-                let apex = g.c + up * (ht + 1.0);
-                let bl = g.c - side * hw;
-                let br = g.c + side * hw;
-                bar3d(bl, apex, nrm, 0.2, col, Some(&ring_tex));
-                bar3d(apex, br, nrm, 0.2, col, Some(&ring_tex));
-                bar3d(br, bl, nrm, 0.2, col, Some(&ring_tex));
-            }
-            // flags on the post tops (issue #77), facing the
-            // direction of travel like the banners
-            if seen && g.shape != 6 {
-                for s in [-1.0f32, 1.0f32] {
-                    let bc = g.c + side * (s * hw) + up * (ht + 0.62) + nrm * 0.04;
-                    let a = side * 0.42;
-                    let b = up * 0.62;
-                    let tc = WHITE;
-                    let vs = [
-                        Vertex::new2(bc - a - b, vec2(0.0, 1.0), tc),
-                        Vertex::new2(bc - a + b, vec2(0.0, 0.0), tc),
-                        Vertex::new2(bc + a + b, vec2(1.0, 0.0), tc),
-                        Vertex::new2(bc + a - b, vec2(1.0, 1.0), tc),
-                    ];
-                    draw_triangles(&vs, &TWO_SIDED, Some(&flag_tex));
-                }
-            }
-            // banner facing the direction of travel, mounted ABOVE the top
-            // bar: it used to be centred at 0.8 x height with +-2 m extent,
-            // which covered the whole opening (the opaque END banner was a
-            // wall across the finish gate)
-            if seen && g.shape != 6 {
-                let tex = if g.shape == 5 { &end_tex } else { &big_tex };
-                let bh = if g.shape == 3 { 2.2 } else { 2.0 };
-                let bc = g.c + nrm * 0.06 + up * (ht + 0.1 + bh * 0.5);
-                let a = side * hw;
-                let b = up * (bh * 0.5);
-                let bcol = WHITE;
-                let vs = [
-                    Vertex::new2(bc - a - b, vec2(0.0, 0.0), bcol),
-                    Vertex::new2(bc - a + b, vec2(0.0, 1.0), bcol),
-                    Vertex::new2(bc + a + b, vec2(1.0, 1.0), bcol),
-                    Vertex::new2(bc + a - b, vec2(1.0, 0.0), bcol),
-                ];
-                draw_triangles(&vs, &TWO_SIDED, Some(tex));
-            }
-            // pylon
-            if i % 2 == 0 && !places::active() {
-                // beside the gate (lateral), not on the racing line
-                let pp = g.c + side * (hw + 3.8);
-                let gy = terrain.height(pp.x, pp.z);
-                if frustum.sees(Vec3::new(pp.x, gy + 4.0, pp.z), 4.1) {
-                    draw_cube(
-                        Vec3::new(pp.x, gy + 4.0, pp.z),
-                        Vec3::new(0.5, 8.0, 0.5),
-                        None,
-                        Color::new(0.1, 0.1, 0.11, 1.0),
-                    );
-                }
-            }
-            // bright cubes at the corners of the opening
-            if !seen {
+            let (hw, ht) = (g.half_width(), g.height());
+            let (real, lit) = (places::active(), g.flash > 0.0);
+            // high above a gorge or the sea a gate hangs free, or else its legs
+            // go down to the ground (at most 14 m in a real place)
+            let sees_leg = |p: Vec3| frustum.sees(p - Vec3::Y * 7.0, 7.3);
+            let near = frustum.sees(g.c, hw + ht + 4.0);
+            let ends = [-1.0f32, 1.0].map(|s| g.c + g.side() * (s * hw));
+            if !near && (!real || !ends.iter().any(|p| sees_leg(*p))) && !frustum.sees(g.c - Vec3::Y * 10.0, 14.0) {
                 continue;
             }
-            let cc = if g.flash > 0.0 { WHITE } else { gcorner };
-            for s in [-1.0f32, 1.0f32] {
-                for yy in [0.15f32, ht - 0.15] {
-                    draw_cube(
-                        g.c + side * (s * hw) + Vec3::new(0.0, yy, 0.0),
-                        Vec3::new(0.22, 0.22, 0.22),
-                        None,
-                        cc,
-                    );
+            let legs = ends.map(|p| {
+                let leg = p.y - if real { leg_floor.at(p, frame as u64, |p| terrain.floor(p)) } else { terrain.height(p.x, p.z) };
+                (!real || leg <= 14.0).then_some(leg)
+            });
+            // every other one has a flag beside it
+            let pole = (i % 2 == 0 && !real).then(|| {
+                let p = g.c + g.side() * (hw + 3.8);
+                g.c.y - terrain.height(p.x, p.z)
+            });
+            let corner = gate_colors(i, drone.next, 26, set_cb).1;
+            gate_look.gate(i, g, legs, pole, if lit { WHITE } else { frame_tint(i, drone.next, set_cb) }, if lit { WHITE } else { corner });
+        }
+        gl_use_default_material();
+        if let Some(a) = &start_arch {
+            gate_look.lamps(a, countdown, set_night, cam.position);
+        }
+        if set_night {
+            gate_look.begin();
+            for (i, g) in gates.iter().enumerate().filter(|(i, _)| *i >= drone.next && custom::is_there(*i, drone.next, gates.len())) {
+                let c = if i == drone.next { next_marker_color(set_cb) } else { Color::new(0.55, 0.75, 1.0, 1.0) };
+                if frustum.sees(g.c, 9.0) {
+                    gate_look.shine(g, c, cam.position);
                 }
             }
+        }
+        if let Some(m) = gate_mat {
+            gl_use_material(m);
         }
         // the training's zone on the ground, and its ring
         if training && !menu && !train_done {
@@ -18174,7 +17905,7 @@ async fn main() {
         }
         // ghost replay: the best run flies the course
         // again as a translucent quad while the current run is live
-        if !menu && drone.racing && !drone.finished {
+        if !menu && drone.racing && !drone.finished && (!ghost_best.old || drone.next > 0) {
             if let Some((gp, gq)) = ghost_best.at(drone.race_t).filter(|_| is_wing(set_drone_class)) {
                 wing::draw_ghost(set_drone_class, gp, gq);
             } else if let Some((gp, gq)) = ghost_best.at(drone.race_t) {
@@ -19358,11 +19089,11 @@ async fn main() {
                 Color::new(0.45, 1.0, 0.6, 1.0),
             );
         }
-        if !drone.racing && !drone.finished && !menu && countdown <= 0.0 && !gates.is_empty() {
+        if drone.racing && drone.next == 0 && !menu && !gates.is_empty() {
             hud_text(
-                "CROSS THE START GATE",
+                "TO THE START GATE",
                 screen_width() - 150.0,
-                114.0,
+                134.0,
                 16.0,
                 Color::new(1.0, 0.85, 0.3, 1.0),
             );
@@ -19385,7 +19116,7 @@ async fn main() {
                 (screen_width() - w) / 2.0,
                 screen_height() * 0.30,
                 30.0,
-                Color::new(0.45, 1.0, 0.6, a),
+                if gate_missed { Color::new(1.0, 0.6, 0.15, a) } else { Color::new(0.45, 1.0, 0.6, a) },
             );
         }
         // issue #95: trick-name flash on completion
@@ -19529,7 +19260,7 @@ async fn main() {
             }
             // issue #99: challenge courses medal on their worlds.json
             // target instead of the global ladder
-            let medal_name = match target_for(&course_key, &worlds) {
+            let medal_name = match target_for(&course_key, &worlds, false) {
                 Some(tgt) => chal_medal(drone.race_t, tgt).unwrap_or("NO MEDAL").to_string(),
                 None => MEDAL_N[mi].to_string(),
             };
@@ -19546,7 +19277,7 @@ async fn main() {
                 screen_width() - 252.0,
                 340.0,
                 if lb_rank.is_some() { "TOP 5  - YOU MADE IT" } else { "TOP 5" },
-                board.top(&rec_key),
+                &board.rows(&rec_key),
                 lb_rank,
             );
             if touch::on() {
@@ -19803,7 +19534,7 @@ async fn main() {
             if view == pages::COURSES {
                 if let Some(c) = course_list(&worlds[menu_world]).get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
-                    draw_top5(side.x + 10.0, side.y + 22.0, &format!("TOP 5  {}", course_shown(c)), board.top(&wing::record_key(&key, set_drone_class)), None);
+                    draw_top5(side.x + 10.0, side.y + 22.0, &format!("TOP 5  {}", course_shown(c)), &board.rows(&wing::record_key(&key, set_drone_class)), None);
                     below.y += 156.0;
                     below.h -= 156.0;
                 }
@@ -20377,21 +20108,86 @@ mod tests {
     }
 
     #[test]
-    fn start_gate_holds_clock_until_crossed() {
+    fn the_clock_runs_from_go_and_the_first_gate_counts() {
         let pal = palette_for(minigames::arena::YARD);
         let mut gates = build_gates(1.234, &pal.course);
         let t = Terrain { h: vec![0.0; 161 * 161] };
         let mut d = Drone::new();
-        // GO fired (on_pad false) but the match is still held: racing false
-        d.on_pad = false;
-        d.pos = gates[0].c - gates[0].normal() * 0.2 + Vec3::Y * 1.2;
-        d.update(0.016, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
-        assert_eq!(d.gates, 0);
+        d.class = 6;
+        let fly = |d: &mut Drone, gates: &mut Vec<Gate>, dt: f32| d.update(dt, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], gates, &t, true, DRONE_SPECS[6]);
+        // the countdown: pinned, no clock
+        fly(&mut d, &mut gates, 0.5);
+        assert!(d.on_pad && d.race_t == 0.0);
+        // GO, as the main loop does it
+        (d.on_pad, d.racing) = (false, true);
+        for _ in 0..10 {
+            fly(&mut d, &mut gates, 0.01);
+        }
+        assert!((d.race_t - 0.1).abs() < 1e-4 && d.next == 0, "{}", d.race_t);
         d.prev[0] = -0.2;
         d.pos = gates[0].c + gates[0].normal() * 0.2 + Vec3::Y * 1.2;
-        d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
-        assert_eq!(d.gates, 1, "crossing gate 0 counts even while held");
-        assert_eq!(d.race_t, 0.0, "the clock stays held until main latches it");
+        fly(&mut d, &mut gates, 0.0001);
+        assert_eq!((d.gates, d.next), (1, 1));
+        assert!((d.race_t - 0.1001).abs() < 1e-4, "the first gate starts nothing: {}", d.race_t);
+    }
+
+    /// A record of the old clock stays, blocks nothing and races from the first gate on.
+    #[test]
+    fn old_ghosts_run_from_the_first_gate() {
+        let mut g = Ghost { time: 10.0, splits: vec![0.0, 4.0, 10.0], old: true, ..Default::default() };
+        for i in 0..=100 {
+            g.record(i as f32 * 0.1, Vec3::X * i as f32, Quat::IDENTITY);
+        }
+        assert_eq!(g.best_t(), f32::MAX);
+        for first_gate in [2.5f32, 3.25] {
+            // (a second run aligns it again)
+            g.align(first_gate);
+            assert!(g.at(first_gate - 0.1).is_none());
+            assert!((g.at(first_gate + 4.0).unwrap().0.x - 40.0).abs() < 0.01);
+            assert!((g.time - first_gate - 10.0).abs() < 1e-4 && (g.splits[1] - first_gate - 4.0).abs() < 1e-4);
+        }
+        let mut new = Ghost { old: false, ..g.clone() };
+        new.align(7.0);
+        assert!(new.best_t() == g.time && new.splits == g.splits);
+        let e = |t: f32| LbEntry { time: t, ctrl: "PAD".into(), date: "2027-01-02".into() };
+        let mut b = Leaderboard::default();
+        let key = wing::record_key("A/B", 0);
+        (0..5).for_each(|i| assert!(b.insert("A/B", e(20.0 + i as f32)).is_some()));
+        assert_eq!(b.insert(&key, e(31.0)), Some(0), "slower than all old ones, and still the first");
+        let rows: Vec<(f32, bool)> = b.rows(&key).iter().map(|r| (r.0.time, r.1)).collect();
+        assert_eq!(rows, [(31.0, false), (20.0, true), (21.0, true), (22.0, true), (23.0, true)]);
+    }
+
+    /// Whoever got a medal from the first gate on gets at least the same one from
+    /// GO on, when the way to the first gate took no longer than the medal allows.
+    #[test]
+    fn nobody_loses_a_medal_to_the_clock_from_go() {
+        let w = world_list();
+        for e in &w {
+            for c in e.races.iter().chain(&e.challenges) {
+                let key = format!("{}/{c}", e.world);
+                let [slow, quick] = e.way_in(c);
+                let now = medal_times(&key, &w);
+                // as it was worked out before
+                let lap = e.race_laps.get(c).copied().unwrap_or_else(|| e.challenge_targets[c] / MEDAL_LAP[5]);
+                let best = e.race_fast.get(c).map(|f| f * MEDAL_FAST);
+                let was: [f32; 6] = std::array::from_fn(|i| {
+                    let t = best.filter(|_| i < 5).map_or(lap * MEDAL_LAP[i], |b| b * (lap / b).powf(i as f32 / 4.0));
+                    (t * 2.0).round() / 2.0
+                });
+                for i in 0..6 {
+                    // the way in of the pilots between the two, in the same steps
+                    let way = if i >= 4 || best.is_none() { slow } else { quick * (slow / quick).powf(i as f32 / 4.0) };
+                    assert!(now[i] >= was[i] + way - 1e-3, "{key} {}: {} was {}, {way:.1} s to the first gate", MEDAL_N[i], now[i], was[i]);
+                }
+                if let (Some(now), Some(was)) = (target_for(&key, &w, false), target_for(&key, &w, true)) {
+                    for k in [0.5f32, 0.8, 0.85, 0.9, 1.0] {
+                        let rank = |m: Option<&str>| ["BRONZE", "SILVER", "GOLD"].iter().position(|n| Some(*n) == m);
+                        assert!(rank(chal_medal(was * k + slow, now)) >= rank(chal_medal(was * k, was)), "{key} at {k}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -20729,13 +20525,6 @@ mod collision_tests {
         (gates, t, d)
     }
 
-    /// aim at gate i's left post from 1 m out along the side axis, at speed v
-    fn at_post(d: &mut Drone, g: &Gate, v: f32) {
-        let post = g.c - g.side() * g.half_width() + Vec3::Y * 1.0;
-        d.pos = post - g.side() * 1.0;
-        d.vel = g.side() * v;
-    }
-
     /// The shortcuts for "nothing near" may never miss anything.
     #[test]
     fn peak_is_never_below_the_ground() {
@@ -20766,39 +20555,68 @@ mod collision_tests {
         voxel::leave();
     }
 
+    /// Every aircraft flies through each part of every kind of frame, its legs
+    /// and its sign as if they weren't there.
     #[test]
-    fn soft_gate_bump_bounces_without_crashing() {
-        let (mut gates, t, mut d) = setup();
-        let g = gates[3].clone();
-        at_post(&mut d, &g, 3.0);
-        for _ in 0..60 {
-            d.update(1.0 / 120.0, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
+    fn gates_stop_nobody() {
+        let (_, t, _) = setup();
+        for class in [0, 5, 8, 14, FIRST_WING, WING_END - 1] {
+            for shape in [0u8, 3, 4, 5, 6] {
+                let g = Gate { c: Vec3::new(0.0, 20.0, 300.0), yaw: 0.4, flash: 0.0, shape };
+                let (hw, ht) = (g.half_width(), g.height());
+                for (x, y) in [(-hw, 1.0), (hw, 1.0), (0.0, ht), (0.0, ht + 1.0), (-hw, -2.0), (0.0, 0.0), (hw * 0.5, 1.2)] {
+                    for v in [3.0f32, 15.0, 45.0] {
+                        let run = |gates: &mut [Gate]| {
+                            let mut d = Drone::new();
+                            (d.class, d.racing, d.on_pad, d.acro) = (class, true, false, false);
+                            (d.pos, d.vel) = (g.c + g.side() * x + Vec3::Y * y - g.normal() * 2.0, g.normal() * v);
+                            d.wing.prev = d.pos;
+                            d.prev[0] = -2.0;
+                            for _ in 0..(5.0 / v * 120.0) as usize {
+                                d.update(1.0 / 120.0, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], gates, &t, true, DRONE_SPECS[class]);
+                            }
+                            (d.pos, d.vel, d.rot, d.spin, d.crashes, d.ev_bump)
+                        };
+                        assert_eq!(run(&mut [g.clone()]), run(&mut []), "class {class} shape {shape} at {x} {y}, {v} m/s");
+                    }
+                }
+            }
         }
-        let post = g.c - g.side() * g.half_width();
-        let lat = (d.pos - post).dot(g.side());
-        assert!(lat < -(DRONE_R + BAR_R) + 0.05, "passed through the post: lat {lat}");
-        assert!(d.crash_t <= 0.0, "a 3 m/s bump must not crash");
-        assert!(gates[3].flash > 0.0);
     }
 
+    /// Only the opening counts. Through the frame or beside it the gate is
+    /// missed, the pilot is told, and it still waits for him.
     #[test]
-    fn hard_gate_hit_crashes_then_respawns_at_last_gate_with_penalty() {
-        let (mut gates, t, mut d) = setup();
-        d.next = 4; // gates 0..3 passed
-        let g = gates[5].clone();
-        at_post(&mut d, &g, 15.0);
-        let t0 = d.race_t;
-        let mut crashed = false;
-        for _ in 0..(2.0 * 120.0) as usize {
-            d.update(1.0 / 120.0, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
-            crashed |= d.crash_t > 0.0;
+    fn a_gate_counts_only_through_its_opening() {
+        let cross = |d: &mut Drone, g: &mut [Gate], x: f32, y: f32| {
+            d.prev[d.next] = -0.1;
+            d.pos = g[d.next].c + g[d.next].side() * x + Vec3::Y * y + g[d.next].normal() * 0.1;
+            d.score_gates(g, true);
+            std::mem::take(&mut d.ev_miss)
+        };
+        for shape in [0u8, 3, 4, 5, 6] {
+            let mut g = [0.0, 50.0].map(|z| Gate { c: Vec3::new(0.0, 20.0, 300.0 + z), yaw: 0.0, flash: 0.0, shape });
+            let (hw, ht) = (g[0].half_width(), g[0].height());
+            let mut d = Drone::new();
+            (d.racing, d.on_pad) = (true, false);
+            for (x, y) in [(hw + 0.35, 1.0), (-hw - 0.35, 1.0), (0.0, ht + 1.45), (hw + 3.0, 1.0), (0.0, -1.5)] {
+                assert!(cross(&mut d, &mut g, x, y), "shape {shape}: {x} {y}");
+                assert_eq!((d.next, d.gates, g[0].flash), (0, 0, 0.0), "shape {shape}: {x} {y}");
+            }
+            // far away nobody meant it
+            assert!(!cross(&mut d, &mut g, hw + 20.0, 1.0) && !cross(&mut d, &mut g, 0.0, 40.0) && d.next == 0);
+            assert!(!cross(&mut d, &mut g, 0.3, ht * 0.5) && d.next == 1 && g[0].flash > 0.0);
+            // a bar and a propeller wide beside it still counts, as it always did
+            if shape != 6 {
+                for (x, y) in [(hw + 0.25, 1.0), (-hw - 0.25, 1.0), (0.0, ht + 0.35)] {
+                    (d.next, d.finished) = (0, false);
+                    assert!(!cross(&mut d, &mut g, x, y) && d.next == 1, "shape {shape}: {x} {y}");
+                }
+            }
+            // and not before GO
+            d.racing = false;
+            assert!(!cross(&mut d, &mut g, 0.0, ht * 0.5) && d.next == 1);
         }
-        assert!(crashed, "15 m/s into a post must crash");
-        assert!(d.ev_respawn, "respawned after 1.5 s");
-        let last = &gates[3];
-        assert!((d.pos - (last.c + last.normal() * 2.5)).length() < 2.0, "respawn at the last passed gate, got {:?}", d.pos);
-        assert!(d.race_t - t0 > 2.0 + 1.9, "clock {:.2} -> {:.2} must include the +2 s penalty", t0, d.race_t);
-        assert_eq!(d.next, 4, "no gate scored while crashed or on respawn");
     }
 
     #[test]
@@ -22212,7 +22030,9 @@ mod challenge99_tests {
         assert_eq!(pretty_world(places::CAMPUS), "BOSCO TECH");
         assert_eq!(course_list(&now[row]), ["FREESTYLE", "CollegeCampus_Loop"]);
         assert_eq!(course_shown("CollegeCampus_Loop"), "BoscoTech_Loop");
-        assert_eq!(wing::record_key("CollegeCampus/CollegeCampus_Loop", 0), "CollegeCampus/CollegeCampus_Loop");
+        let key = wing::record_key("CollegeCampus/CollegeCampus_Loop", 0);
+        assert_eq!(key, "CollegeCampus/CollegeCampus_Loop (GO)");
+        assert_eq!(wing::old_key(&key), "CollegeCampus/CollegeCampus_Loop", "the times from before the clock ran from GO");
         assert_eq!(race_pick(&now, None), (row, 1));
         // nothing on the screen says college, and the name is no wider than others
         let longest = now.iter().filter(|w| w.world != places::CAMPUS).map(|w| pretty_world(&w.world).len()).max().unwrap();
@@ -22260,12 +22080,12 @@ mod challenge99_tests {
     #[test]
     fn target_for_resolves_challenge_keys_only() {
         let w = worlds();
-        assert!(target_for("QuarryWorks/FirstShift", &w).is_some());
+        assert!(target_for("QuarryWorks/FirstShift", &w, false).is_some());
         // races and freestyle carry no target
-        assert!(target_for("QuarryWorks/WorksTour", &w).is_none());
-        assert!(target_for("QuarryWorks/FREESTYLE", &w).is_none());
-        assert!(target_for("Nowherehere/X", &w).is_none());
-        assert!(target_for("no-slash", &w).is_none());
+        assert!(target_for("QuarryWorks/WorksTour", &w, false).is_none());
+        assert!(target_for("QuarryWorks/FREESTYLE", &w, false).is_none());
+        assert!(target_for("Nowherehere/X", &w, false).is_none());
+        assert!(target_for("no-slash", &w, false).is_none());
     }
 
     #[test]
@@ -22277,6 +22097,8 @@ mod challenge99_tests {
                 let t = medal_times(&format!("{}/{c}", e.world), &w);
                 assert!(t != MEDAL_T && t.windows(2).all(|t| t[0] < t[1]), "{c}: {t:?}");
                 assert_eq!(e.races.contains(c), e.race_laps.contains_key(c), "{c}");
+                let [slow, quick] = e.way_in[c];
+                assert!(slow > 0.5 && slow < 40.0 && (quick > 0.3 && quick <= slow || e.challenges.contains(c) || !e.race_fast.contains_key(c)), "{c}: {slow} {quick}");
             }
         }
     }
@@ -22292,12 +22114,13 @@ mod challenge99_tests {
                 assert!(t.iter().zip(MEDAL_T).all(|(t, old)| *t >= old), "{c}: {t:?}");
                 // the first map had times of its own, more generous than these
                 if e.world == places::QUARRY {
-                    assert_eq!(t, MEDAL_LAP.map(|k| (e.race_laps[c] * k * 2.0).round() / 2.0));
+                    assert_eq!(t, MEDAL_LAP.map(|k| ((e.race_laps[c] * k + e.way_in(c)[0]) * 2.0 + 0.5).ceil() / 2.0));
                     continue;
                 }
-                let (lap, fast) = (e.race_laps[c], e.race_fast[c]);
+                let [slow, quick] = e.way_in(c);
+                let (lap, fast) = (e.race_laps[c] + slow, e.race_fast[c] + quick);
                 assert!((1.5..1.7).contains(&(t[0] / fast)) && t[0] < 0.6 * lap, "{c}: {t:?}, flown in {fast}, demo {lap}");
-                assert!((t[4] - lap).abs() <= 0.5 && t[5] > t[4] && t.windows(2).all(|t| t[1] / t[0] > 1.1), "{c}: {t:?}");
+                assert!((t[4] - lap).abs() <= 0.75 && t[5] > t[4] && t.windows(2).all(|t| t[1] / t[0] > 1.1), "{c}: {t:?}");
             }
         }
     }
@@ -22422,38 +22245,6 @@ mod photo97_ceiling_tests {
 mod start_gate181_tests {
     use super::*;
 
-    /// The top bar must overlap both posts in x and y, so the frame has no
-    /// corner gap at any angle (the reported bug was three floating pieces).
-    #[test]
-    fn start_arch_frame_has_no_corner_gaps() {
-        let f = start_arch_frame();
-        assert_eq!(f.len(), 3, "two posts and one top bar");
-        let bar = f[2];
-        let bar_x = (bar.0.x - bar.1.x * 0.5, bar.0.x + bar.1.x * 0.5);
-        let bar_y = (bar.0.y - bar.1.y * 0.5, bar.0.y + bar.1.y * 0.5);
-        for i in [0usize, 1] {
-            let post = f[i];
-            let px = (post.0.x - post.1.x * 0.5, post.0.x + post.1.x * 0.5);
-            let py = (post.0.y - post.1.y * 0.5, post.0.y + post.1.y * 0.5);
-            let ox = bar_x.1.min(px.1) - bar_x.0.max(px.0);
-            let oy = bar_y.1.min(py.1) - bar_y.0.max(py.0);
-            assert!(ox > 0.3, "post {i} must bite into the bar laterally: {ox}");
-            assert!(oy > 0.1, "post {i} must bite into the bar vertically: {oy}");
-        }
-    }
-
-    /// The beacon sits on the bar, not floating above it.
-    #[test]
-    fn start_beacon_overlaps_the_bar() {
-        let f = start_arch_frame();
-        let bar = f[2];
-        let beacon = (Vec3::new(0.0, 4.6, -40.0), Vec3::new(0.5, 0.6, 0.3));
-        let by = (beacon.0.y - beacon.1.y * 0.5, beacon.0.y + beacon.1.y * 0.5);
-        let ay = (bar.0.y - bar.1.y * 0.5, bar.0.y + bar.1.y * 0.5);
-        let oy = by.1.min(ay.1) - by.0.max(ay.0);
-        assert!(oy > 0.05, "beacon must overlap the bar: {oy}");
-    }
-
     #[test]
     fn env_vec3_parses_or_rejects() {
         assert_eq!(env_vec3("1,2,3"), Some(Vec3::new(1.0, 2.0, 3.0)));
@@ -22527,46 +22318,6 @@ mod start_gate181_tests {
 #[cfg(test)]
 mod gate77_tests {
     use super::*;
-
-    #[test]
-    fn gate_bands_are_blue_white_and_orange_with_a_32px_period() {
-        let (blue, white, orange) = (gate_band_rgb(0, 0), gate_band_rgb(14, 0), gate_band_rgb(20, 0));
-        assert!(blue[2] > 0.9 && blue[0] < 0.2, "blue: {blue:?}");
-        assert!(white.iter().all(|c| *c > 0.9), "white: {white:?}");
-        assert!(orange[0] > 0.9 && orange[2] < 0.2, "orange: {orange:?}");
-        // four full periods fit the 128 px strip, each row a pixel further
-        for (x, y) in [(0, 0), (14, 0), (20, 0), (5, 7), (31, 15)] {
-            assert!((0..4).all(|p| gate_band_rgb(p * 32 + x, y) == gate_band_rgb(x, y)));
-            assert_eq!(gate_band_rgb(x + 1, y), gate_band_rgb(x, y + 1));
-        }
-    }
-
-    /// The bars have to be as easy to see as with the bands before these: as
-    /// bright on the whole, and with dark and light next to each other.
-    #[test]
-    fn gate_bands_are_as_bright_as_before_and_full_of_contrast() {
-        let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-        let mean = (0..32).map(|x| lum(gate_band_rgb(x, 0))).sum::<f32>() / 32.0;
-        assert!((mean - 0.67).abs() < 0.03, "{mean}");
-        assert!(lum(gate_band_rgb(14, 0)) > 2.0 * lum(gate_band_rgb(0, 0)));
-    }
-
-    #[test]
-    fn the_flag_is_a_pennant_with_two_tails() {
-        assert_eq!((pennant(3, 30), pennant(8, 10), pennant(17, 10)), (1, 3, 2), "pole, blue, orange");
-        assert_eq!((pennant(26, 4), pennant(28, 10), pennant(26, 16)), (2, 0, 2), "the cut between the tails");
-        assert_eq!((pennant(0, 0), pennant(31, 31), pennant(16, 25)), (0, 0, 0), "nothing around it");
-        // no smaller than the flag before it, which had 228 pixels
-        assert!((0..32).flat_map(|y| (0..32).map(move |x| pennant(x, y))).filter(|p| *p > 0).count() >= 228);
-    }
-
-    #[test]
-    fn gate_ring_image_is_opaque_and_wide_enough() {
-        let img = gate_ring_image();
-        assert_eq!((img.width, img.height), (128, 16));
-        assert_eq!(img.bytes.len(), 128 * 16 * 4);
-        assert!(img.bytes.chunks(4).all(|px| px[3] == 255), "ring strip is opaque");
-    }
 
     #[test]
     fn frame_tint_keeps_flown_next_feedback_on_top_of_the_palette() {
@@ -22799,6 +22550,7 @@ mod spec44_tests {
 
     fn ghost_straight() -> Ghost {
         let mut g = Ghost {
+            old: false,
             course: "Test/Course".into(),
             time: 2.0,
             s: Vec::new(),

@@ -12,13 +12,19 @@ const CLASS: usize = 5;
 /// Samples from one point of the line to the next: gate, between, gate, ...
 const FINE: usize = 12;
 const FASTEST: f32 = 45.0;
-/// Room to bars, walls and trees, and to the ground, m.
+/// Room to walls and trees, and to the ground, m.
 const ROOM: f32 = 0.5;
 const LOW: f32 = 0.7;
 /// Quickest turn of the thrust along the bends, rad/s: the 1260 degrees a
 /// second of full stick with the rates of a new player; the pilot tries less
 /// as well.
 const SWING: f32 = 22.0;
+
+/// How near the line goes to the frame of a gate, m. Nothing stops a drone
+/// there, but the medals were made with this much; EDGE=<m> tries less.
+fn edge() -> f32 {
+    std::env::var("EDGE").ok().and_then(|e| e.parse().ok()).unwrap_or(0.75)
+}
 
 struct Line {
     p: Vec<Vec3>,
@@ -129,21 +135,12 @@ fn accel(l: &Line, v: &[f32], i: usize) -> Vec3 {
 struct Course {
     w: World,
     room: bots::Room,
-    bars: Vec<(Vec3, Vec3)>,
 }
 
 impl Course {
     fn blocked(&self, a: Vec3, b: Vec3) -> f32 {
-        let mut bad = 0.0;
-        for (p, q) in &self.bars {
-            if (*p - a).length_squared() < 400.0 {
-                let m = (a + b) * 0.5;
-                let d = m.distance(closest_on_segment(m, *p, *q));
-                bad += (ROOM + 0.1 - d).max(0.0) * 3.0;
-            }
-        }
         let sc = wing::Scene { gates: &[], terr: &self.w.terr, landmarks: &self.w.lm, structs: &self.w.structs, obstacles: &self.w.obs };
-        bad + if self.room.blocked(sc, &self.w.water, a, b, ROOM, LOW) { 1.0 } else { 0.0 }
+        self.room.blocked(sc, &self.w.water, a, b, ROOM, LOW) as u8 as f32
     }
 
     /// The points of the line: the pad, then each gate and a point before it.
@@ -160,10 +157,11 @@ impl Course {
     }
 
     fn within(g: &Gate, o: Vec3) -> Vec3 {
-        let (w, h) = (g.half_width() - 0.75, g.height());
+        let e = edge();
+        let (w, h) = (g.half_width() - e, g.height());
         // (a triangle is narrow at the top)
         let w = if g.shape == 6 { 0.8 } else { w };
-        vec3(o.x.clamp(-w, w), o.y.clamp(0.75, h - 0.75), 0.0)
+        vec3(o.x.clamp(-w, w), o.y.clamp(e, h - e), 0.0)
     }
 
     /// Seconds for a line, and seconds more for what is in its way.
@@ -225,7 +223,10 @@ impl Course {
 }
 
 struct Flight {
+    /// from the first gate to the last
     time: f32,
+    /// from GO to the first gate
+    way_in: f32,
     clean: bool,
     /// sample it was at when something went wrong
     at: usize,
@@ -247,6 +248,7 @@ fn fly(c: &mut Course, l: &Line, p: &Pace, drag: f32) -> Flight {
     let (n, dt) = (l.p.len(), 1.0 / 120.0);
     let (mut i, mut top, mut last) = (0usize, 0.0f32, s.d.rot);
     let end = p.at[n - 1] * 1.3 + 6.0;
+    let mut way_in = 0.0;
     while !s.d.finished && s.time < end {
         let d = &s.d;
         while i + 1 < n && (d.pos - l.p[i]).dot(l.t[i]) > 0.5 * l.ds[i.min(n - 2)] {
@@ -274,13 +276,16 @@ fn fly(c: &mut Course, l: &Line, p: &Pace, drag: f32) -> Flight {
         let st = [turn.x / (RATE_PITCH * rate[1]), -turn.z / (RATE_ROLL * rate[0]), turn.y / (RATE_YAW * rate[2]), power::stick(power::above_idle(rpm))];
         let st = [st[0].clamp(-1.0, 1.0), st[1].clamp(-1.0, 1.0), st[2].clamp(-1.0, 1.0), st[3].clamp(0.0, 1.0)];
         s.frame(w, dt, st, 1.0, rate);
+        if s.d.next == 0 {
+            way_in = s.d.race_t;
+        }
         top = top.max(s.d.vel.length());
         let missed = w.gates.get(s.d.next).is_some_and(|_| i > (2 * s.d.next + 2) * FINE + FINE / 2);
         if s.d.crash_t > 0.0 || s.d.ev_bump || missed {
-            return Flight { time: s.d.race_t, clean: false, at: i, top, used: 1.0 - s.d.soc };
+            return Flight { time: s.d.race_t - way_in, way_in, clean: false, at: i, top, used: 1.0 - s.d.soc };
         }
     }
-    Flight { time: s.d.race_t, clean: s.d.finished, at: i, top, used: 1.0 - s.d.soc }
+    Flight { time: s.d.race_t - way_in, way_in, clean: s.d.finished, at: i, top, used: 1.0 - s.d.soc }
 }
 
 /// Where the demo pilot is half way to each gate: that way is free.
@@ -328,15 +333,14 @@ fn course_from(who: usize, world: &str, name: &str) -> f32 {
     let mut w = load(world, Some(name));
     let way: f32 = w.gates.windows(2).map(|g| g[0].c.distance(g[1].c)).sum();
     let (start, mid, demo, done) = demo_way(who, &mut w);
-    let bars = w.gates.iter().flat_map(|g| g.bars(&w.terr)).collect();
     w.obs.iter_mut().for_each(|o| o.restore());
     let room = bots::Room::new(&wing::Scene { gates: &[], terr: &w.terr, landmarks: &w.lm, structs: &w.structs, obstacles: &w.obs });
-    let mut c = Course { w, room, bars };
+    let mut c = Course { w, room };
     let spec = effective_drone_spec(DRONE_SPECS[CLASS], wing::build_for(CLASS, DroneBuild::default()));
     let most = spec.max_thrust / spec.mass;
     let (q, bad) = c.line(start, &mid, most * 0.7, spec.drag);
     let l = curve(&q);
-    // the clock starts at the first gate and stops at the last one
+    // from the first gate to the last one; the way in is another number
     let (from, to) = (2 * FINE, 2 * c.w.gates.len() * FINE);
     let secs = |p: &Pace| p.at[to] - p.at[from];
     let best = secs(&pace(&l, &|_| most, spec.drag, FASTEST, SWING));
@@ -370,8 +374,8 @@ fn course_from(who: usize, world: &str, name: &str) -> f32 {
             }
         }
     }
-    let (t, top, used) = flown.map_or((0.0, 0.0, 0.0), |f| (f.time, f.top, f.used));
-    println!("F {world}/{name}: way {way:.0} gates {} demo {demo:.1} ({done}) best {best:.1} flown {t:.1} top {top:.1} pack {:.0}% tries {tries} bots {} bad {bad:.1}", c.w.gates.len(), used * 100.0, as_bot.join(" "));
+    let (t, way_in, top, used) = flown.map_or((0.0, 0.0, 0.0, 0.0), |f| (f.time, f.way_in, f.top, f.used));
+    println!("F {world}/{name}: way {way:.0} gates {} demo {demo:.1} ({done}) best {best:.1} flown {t:.1} way in {way_in:.2} top {top:.1} pack {:.0}% tries {tries} bots {} bad {bad:.1}", c.w.gates.len(), used * 100.0, as_bot.join(" "));
     t
 }
 

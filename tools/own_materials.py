@@ -1,4 +1,4 @@
-"""Build tiled materials and two-sided gate signs. Python, Pillow and NumPy.
+"""Build tiled materials. Python, Pillow and NumPy.
 Only image inputs: the existing CC0 ambientCG surface set (see docs/ASSETS.md).
 """
 from pathlib import Path
@@ -57,23 +57,3 @@ for name, (rgb, contrast, base) in materials.items():
     if 'unused' not in name:
         Image.fromarray(np.rint(pixels.clip(0,255)).astype('uint8')).save(root/f'{path}.png')
 
-# Mirror-safe symbols: chevrons point to the centre from either approach;
-# black and white checks identify the finish even without colour perception.
-for finish in (False,True):
-    img = Image.new('RGB',(1024,256),'#0b1220')
-    draw = ImageDraw.Draw(img)
-    accent, edge = '#ff9a1a', '#4aa8ff'
-    for y in (0,236):
-        draw.rectangle((0,y,1023,y+19),edge)
-    if finish:
-        for x in range(16):
-            for y in range(4):
-                if (x+y)%2:
-                    draw.rectangle((128+48*x,32+48*y,175+48*x,79+48*y),'white')
-    for side in (1,-1):
-        for i in range(1 if finish else 4):
-            x = 12+i*119
-            draw.polygon([((a+x if side==1 else 1023-a-x),b) for a,b in
-                          [(0,40),(55,40),(112,128),(55,216),(0,216),(57,128)]],
-                         'white' if i%2 else accent)
-    img.save(root/('end_gate.png' if finish else 'big_gate.png'))

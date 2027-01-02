@@ -9,7 +9,8 @@ The project began on 19 December 2026 as a fan-made remake of TRYP FPV and used 
 What took their place:
 
 * Sounds: own synthesis, tools/own_audio.py and tools/quad_audio.py.
-* Ground pictures and signs: own, made with tools/own_materials.py from CC0 surfaces of ambientCG (Gravel041, Concrete036, Rock030, linked below).
+* Prints, pads and bags of the gates: own, letters too, made with tools/gate_art.py from nothing else.
+* Ground pictures: own, made with tools/own_materials.py from CC0 surfaces of ambientCG (Gravel041, Concrete036, Rock030, linked below).
 * Maps: own work on open survey data, see [PLACES](PLACES.md).
 * The table of tuning values and the code that read it: gone. The size of the pack (1300 mAh, a common size for a 5 inch quad) is a constant of ours.
 
@@ -109,10 +110,9 @@ Path | Status | Evidence and use
 `assets/audio/wind_3.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/wind_1.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/wind_4.wav` | own | main.rs; tools/own_audio.py
-`assets/big_gate.png` | own | main.rs; tools/own_materials.py
 `assets/cliff_wall.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
-`assets/end_gate.png` | own | main.rs; tools/own_materials.py
 `assets/ground_lea.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/gates.jpg` | own | gates.rs; tools/gate_art.py
 `assets/ground_alpine.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_cement.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/logo.svg` | own | launcher and website; 1c90c85

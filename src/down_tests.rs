@@ -98,7 +98,7 @@ fn back_at_the_start_the_race_goes_on() {
     assert!(d.pos.y > 1.0 && !d.down.on);
     // no gate was passed on the way there
     assert_eq!((d.next, d.crashes), (2, 1));
-    // before the start gate there is no clock to add to
+    // without a race there is no clock to add to
     let (mut d, gates) = racer(QUAD);
     (d.racing, d.next) = (false, 0);
     d.back_to_start(&gates, &t);
@@ -271,7 +271,7 @@ fn a_shorter_way_is_paid_for() {
     d.pos = Vec3::NAN;
     d.down.fell = (Vec3::new(63.2, 0.0, -20.0), 1);
     assert_eq!(d.price(&gates, &t), 7400);
-    // online the clock runs from GO on, here from the first gate on
+    // (what the server counts is told apart from the clock here)
     let mut d = lying(QUAD, 63.2);
     (d.racing, d.race_t) = (false, 0.0);
     assert_eq!(d.price(&gates, &t), 0);
@@ -585,8 +585,7 @@ fn a_crash_on_purpose_never_pays() {
                 for (p, on_way) in at {
                     let mut d = Drone::new();
                     (d.real, d.on_pad, d.next, d.class) = (true, false, i, [QUAD, FIRST_WING][places % 2]);
-                    // (before the first gate only a race online has a clock)
-                    (d.racing, d.timed, d.pos) = (i > 0, i == 0, p.with_y(p.y.max(w.terr.floor(p))));
+                    (d.racing, d.pos) = (true, p.with_y(p.y.max(w.terr.floor(p))));
                     let p = d.pos;
                     let price = d.price(&w.gates, &w.terr);
                     d.back_to_start(&w.gates, &w.terr);
